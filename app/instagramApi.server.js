@@ -36,6 +36,25 @@ export function getFacebookAccessToken() {
   return token;
 }
 
+/**
+ * Retrieve optional explicit Instagram Business Account ID from env/.env
+ */
+export function getInstagramBusinessAccountId() {
+  let id = process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID;
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fs.existsSync(envPath)) {
+      const envContent = fs.readFileSync(envPath, "utf-8");
+      const match = envContent.match(/INSTAGRAM_BUSINESS_ACCOUNT_ID=["']?([^"'\r\n]+)["']?/);
+      if (match && match[1]) {
+        id = match[1].trim();
+        process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID = id;
+      }
+    }
+  } catch (_) {}
+  return id || null;
+}
+
 // ── Constants ─────────────────────────────────────────────────────────────────
 const FB_BASE = "https://graph.facebook.com/v21.0";
 
@@ -86,29 +105,62 @@ function classifyDiscoveryError(safeHandle, error) {
 }
 
 /**
- * Fetch the first linked Facebook Page's ID and page-level access token.
- * Result is cached for 30 minutes (token rarely changes).
+ * Fetch the linked Facebook Page and its associated Instagram Business Account ID.
+ * Automatically searches through all accessible Facebook Pages to find one
+ * that is linked to an Instagram Professional/Business account.
+ *
+ * Result is cached for 30 minutes.
  *
  * @param {string} fbToken – long-lived user access token
- * @returns {Promise<{ pageId: string, pageToken: string }>}
+ * @returns {Promise<{ pageId: string, pageToken: string, igBusinessId: string | null, pageName?: string, totalPagesFound?: number, availablePageNames?: string[] }>}
  */
 async function getLinkedPage(fbToken) {
-  // We cache by a hash of the fbToken (not the token itself for security)
-  const tokenKey = `fb:page:${fbToken.slice(-16)}`;
+  // Use v2 key to immediately bypass any stale single-page cache
+  const tokenKey = `fb:page:v2:${fbToken.slice(-16)}`;
 
   return cacheGetOrSet(
     tokenKey,
     async () => {
       const res = await axios.get(`${FB_BASE}/me/accounts`, {
-        params: { access_token: fbToken },
+        params: {
+          fields: "id,name,access_token,instagram_business_account",
+          access_token: fbToken,
+        },
       });
 
       const pages = res.data?.data;
       if (!pages || pages.length === 0) {
-        throw new Error("No Facebook Pages found for this access token.");
+        throw new Error(
+          "No Facebook Pages found for this access token. Make sure the Facebook account has created or has access to at least one Facebook Page."
+        );
       }
 
-      return { pageId: pages[0].id, pageToken: pages[0].access_token };
+      // Check for explicit page override via FACEBOOK_PAGE_ID
+      const targetPageId = process.env.FACEBOOK_PAGE_ID?.trim();
+      let selectedPage = null;
+
+      if (targetPageId) {
+        selectedPage = pages.find((p) => p.id === targetPageId);
+      }
+
+      // Prioritize the page that actually has an Instagram Business account connected
+      if (!selectedPage) {
+        selectedPage = pages.find((p) => p.instagram_business_account?.id);
+      }
+
+      // Fallback to the first page if none have an IG account linked yet
+      if (!selectedPage) {
+        selectedPage = pages[0];
+      }
+
+      return {
+        pageId: selectedPage.id,
+        pageToken: selectedPage.access_token,
+        pageName: selectedPage.name,
+        igBusinessId: selectedPage.instagram_business_account?.id || null,
+        totalPagesFound: pages.length,
+        availablePageNames: pages.map((p) => p.name || p.id),
+      };
     },
     CACHE_TTL.CONFIG // 30 min
   );
@@ -120,19 +172,40 @@ async function getLinkedPage(fbToken) {
  *
  * @param {string} pageId
  * @param {string} pageToken
+ * @param {object} [pageContext] - Optional context returned from getLinkedPage
  * @returns {Promise<string>} igBusinessId
  */
-async function getIGBusinessId(pageId, pageToken) {
+async function getIGBusinessId(pageId, pageToken, pageContext = null) {
+  // 1. Direct explicit override from env
+  const explicitIgId = getInstagramBusinessAccountId();
+  if (explicitIgId) {
+    return explicitIgId;
+  }
+
+  // 2. Fast-path: already resolved from getLinkedPage
+  if (pageContext?.igBusinessId) {
+    return pageContext.igBusinessId;
+  }
+
   return cacheGetOrSet(
-    `fb:igbiz:${pageId}`,
+    `fb:igbiz:v2:${pageId}`,
     async () => {
       const res = await axios.get(`${FB_BASE}/${pageId}`, {
-        params: { fields: "instagram_business_account", access_token: pageToken },
+        params: { fields: "instagram_business_account,name", access_token: pageToken },
       });
 
       const igId = res.data?.instagram_business_account?.id;
       if (!igId) {
-        throw new Error("No Instagram Business Account linked to this Facebook Page.");
+        const pageName = res.data?.name || pageContext?.pageName || pageId;
+        const pageCountHint =
+          pageContext?.availablePageNames && pageContext.availablePageNames.length > 1
+            ? ` (${pageContext.totalPagesFound} pages checked: ${pageContext.availablePageNames.map((n) => `"${n}"`).join(", ")})`
+            : ` (Page: "${pageName}")`;
+
+        throw new Error(
+          `No Instagram Business Account linked to this Facebook Page${pageCountHint}. ` +
+          `In Facebook Page Settings → Linked Accounts → Instagram, connect an Instagram Professional (Business or Creator) account.`
+        );
       }
       return igId;
     },
@@ -166,8 +239,8 @@ export async function fetchInstagramFeed(handle, shop, cursor = null) {
     cacheKey,
     async () => {
       try {
-        const { pageId, pageToken } = await getLinkedPage(fbToken);
-        const igBusinessId = await getIGBusinessId(pageId, pageToken);
+        const pageInfo = await getLinkedPage(fbToken);
+        const igBusinessId = await getIGBusinessId(pageInfo.pageId, pageInfo.pageToken, pageInfo);
 
         const mediaLimit = 50;
         const mediaParams = cursor ? `.after(${cursor}).limit(${mediaLimit})` : `.limit(${mediaLimit})`;
@@ -221,9 +294,9 @@ export async function fetchAllInstagramMedia(handle, shop, maxPages = 10) {
     throw new Error("Instagram connection isn't configured for this store yet. Please contact support.");
   }
 
-  let pageId, pageToken;
+  let pageInfo;
   try {
-    ({ pageId, pageToken } = await getLinkedPage(fbToken));
+    pageInfo = await getLinkedPage(fbToken);
   } catch (error) {
     console.error(`[IG AUTO-CRAWL] Facebook Page lookup failed for ${shop}:`, error.message);
     const fbError = error.response?.data?.error;
@@ -235,7 +308,7 @@ export async function fetchAllInstagramMedia(handle, shop, maxPages = 10) {
 
   let igBusinessId;
   try {
-    igBusinessId = await getIGBusinessId(pageId, pageToken);
+    igBusinessId = await getIGBusinessId(pageInfo.pageId, pageInfo.pageToken, pageInfo);
   } catch (error) {
     console.error(`[IG AUTO-CRAWL] IG Business Account lookup failed for ${shop}:`, error.message);
     const fbError = error.response?.data?.error;
