@@ -57,67 +57,83 @@ const shopify = shopifyApp({
     ? { customShopDomains: [process.env.SHOP_CUSTOM_DOMAIN] }
     : {}),
   hooks: {
+    // Kept synchronous and cheap: anything awaited here delays the merchant's
+    // post-install redirect. The welcome/reinstall email involves a GraphQL
+    // round-trip plus SMTP, so it runs in the background — a slow mail server
+    // must never stall the OAuth flow at the merchant's first impression.
     afterAuth: async ({ admin, session }) => {
-      try {
-        // Fetch shop details to get the registered email and store info
-        const response = await admin.graphql(
-          `#graphql
-          query {
-            shop {
-              name
-              email
-              myshopifyDomain
-            }
-          }`
-        );
-        const { data } = await response.json();
-        
-        const shopEmail = data?.shop?.email;
-        const shopName = data?.shop?.name || session.shop;
-        const myshopifyDomain = data?.shop?.myshopifyDomain || session.shop;
-
-        if (shopEmail) {
-          // Check if this store has uninstalled before
-          const previousUninstall = await prisma.webhookEvent.findFirst({
-            where: {
-              shop: session.shop,
-              topic: "app/uninstalled",
-            },
-          });
-
-          if (previousUninstall) {
-            // Re-installation detected: Send Welcome Back email
-            await sendReinstallEmail({
-              to: shopEmail,
-              shop: session.shop,
-              shopName,
-              myshopifyDomain,
-            });
-            // Clean up previous uninstall record
-            await prisma.webhookEvent.deleteMany({
-              where: {
-                shop: session.shop,
-                topic: "app/uninstalled",
-              },
-            }).catch(() => {});
-            console.log(`[Email] Reinstall welcome-back email sent to ${shopEmail} for ${session.shop}`);
-          } else {
-            // First time installation: Send standard welcome email
-            await sendWelcomeEmail({
-              to: shopEmail,
-              shop: session.shop,
-              shopName,
-              myshopifyDomain,
-            });
-            console.log(`[Email] First-time Welcome email sent to ${shopEmail} for ${session.shop}`);
-          }
-        }
-      } catch (error) {
+      sendPostInstallEmail({ admin, session }).catch((error) => {
         console.error("Failed to process welcome/reinstall email in afterAuth:", error);
-      }
+      });
     },
   },
 });
+
+/**
+ * Sends the welcome (first install) or welcome-back (reinstall) email.
+ *
+ * Runs detached from `afterAuth`; every failure path is logged rather than
+ * thrown, because nothing here should affect whether the install succeeded.
+ */
+async function sendPostInstallEmail({ admin, session }) {
+  try {
+    // Fetch shop details to get the registered email and store info
+    const response = await admin.graphql(
+      `#graphql
+      query {
+        shop {
+          name
+          email
+          myshopifyDomain
+        }
+      }`
+    );
+    const { data } = await response.json();
+    
+    const shopEmail = data?.shop?.email;
+    const shopName = data?.shop?.name || session.shop;
+    const myshopifyDomain = data?.shop?.myshopifyDomain || session.shop;
+  
+    if (shopEmail) {
+      // Check if this store has uninstalled before
+      const previousUninstall = await prisma.webhookEvent.findFirst({
+        where: {
+          shop: session.shop,
+          topic: "app/uninstalled",
+        },
+      });
+  
+      if (previousUninstall) {
+        // Re-installation detected: Send Welcome Back email
+        await sendReinstallEmail({
+          to: shopEmail,
+          shop: session.shop,
+          shopName,
+          myshopifyDomain,
+        });
+        // Clean up previous uninstall record
+        await prisma.webhookEvent.deleteMany({
+          where: {
+            shop: session.shop,
+            topic: "app/uninstalled",
+          },
+        }).catch(() => {});
+        console.log(`[Email] Reinstall welcome-back email sent to ${shopEmail} for ${session.shop}`);
+      } else {
+        // First time installation: Send standard welcome email
+        await sendWelcomeEmail({
+          to: shopEmail,
+          shop: session.shop,
+          shopName,
+          myshopifyDomain,
+        });
+        console.log(`[Email] First-time Welcome email sent to ${shopEmail} for ${session.shop}`);
+      }
+    }
+  } catch (error) {
+    console.error("Failed to process welcome/reinstall email in afterAuth:", error);
+  }
+}
 
 export default shopify;
 export const apiVersion = ApiVersion.October25;

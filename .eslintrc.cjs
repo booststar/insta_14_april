@@ -84,6 +84,9 @@ module.exports = {
         ".graphqlrc.{js,ts}",
         "shopify.server.{js,ts}",
         "**/*.server.{js,ts}",
+        // Route modules run their loaders/actions on the server, so they need
+        // Node globals (process, Buffer) as well as the browser ones.
+        "app/routes/**/*.{js,jsx,ts,tsx}",
       ],
       env: {
         node: true,

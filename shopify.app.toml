@@ -41,7 +41,25 @@ api_version = "2025-07"
 
 [access_scopes]
 # Learn more at https://shopify.dev/docs/apps/tools/cli/configuration#access_scopes
-scopes = "write_products,write_themes"
+#
+# Reduced from "write_products,write_themes" — the app performs no product or
+# theme mutations. All usage is read-only:
+#   • products → read-only GraphQL query in fetchShopifyProducts()
+#                (app/instagramApi.server.js)
+#   • themes   → read-only asset GETs of settings_data.json / templates
+#                (app/routes/app._index.jsx, app/utils/setupReminder.server.js)
+#
+# ⚠️  VERIFY BEFORE DEPLOYING TO PRODUCTION
+# Every metafieldsSet call in this app targets the SHOP owner. Shopify
+# documents metafieldsSet as requiring "the same access level needed to mutate
+# the owner resource", but publishes no scope for the SHOP owner, so it is not
+# documented whether those writes depended on write_products.
+# Confirm on a development store first:
+#   1. shopify app dev   (a scope change forces re-auth)
+#   2. save a feed config in the admin UI
+#   3. confirm metafieldsSet returns no userErrors
+# If config saving breaks, restore write_products and reopen this.
+scopes = "read_products,read_themes"
 
 [auth]
 redirect_urls = [

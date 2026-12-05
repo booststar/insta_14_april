@@ -1,100 +1,101 @@
 /**
  * api.analytics.jsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Storefront analytics endpoint to track feed impressions (views) and shoppable
- * product pin clicks.
+ * Storefront analytics endpoint to track feed impressions (views) and
+ * shoppable product pin clicks.
  *
- * Supports both JSON POST / FormData from the storefront Theme Extension
- * and App Proxy forwarding.
+ * Security
+ * ────────
+ * Reached exclusively through the Shopify App Proxy at
+ * `/apps/instafeed/analytics` (see [app_proxy] in shopify.app.toml and
+ * ANALYTICS_URL in instafeed-front.js). Shopify signs the forwarded query
+ * string, and `authenticate.public.appProxy` verifies that signature.
+ *
+ * The shop is therefore taken from the VERIFIED proxy session and never from
+ * the request body or query string. A caller-supplied `shop` would let anyone
+ * inflate any merchant's metrics and create unbounded FeedMetric rows for
+ * arbitrary shop names.
+ *
+ * Because the proxy makes these requests same-origin with the storefront,
+ * no CORS headers are needed.
  */
 
+import { authenticate } from "../shopify.server.js";
 import prisma from "../db.server.js";
 
-// Set CORS headers so storefront fetch requests are accepted
-function corsResponse(data, status = 200) {
-  return Response.json(data, {
-    status,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+// Only these event names are ever persisted; anything else is rejected so a
+// caller can't create arbitrary columns' worth of junk or probe the handler.
+const ALLOWED_EVENTS = new Set(["view", "click"]);
+
+/** Resolve the shop from the HMAC-verified app-proxy session, or null. */
+async function resolveShop(request) {
+  try {
+    const { session } = await authenticate.public.appProxy(request);
+    return session?.shop ?? null;
+  } catch {
+    // appProxy throws a Response on an invalid/absent signature.
+    return null;
+  }
 }
 
-function sanitizeShop(rawShop) {
-  if (!rawShop) return "";
-  let s = String(rawShop).trim().toLowerCase();
-  s = s.replace(/^https?:\/\//, "").split("/")[0].split("?")[0];
-  return s;
-}
-
-export const loader = async ({ request }) => {
-  const url = new URL(request.url);
-  const shop = sanitizeShop(url.searchParams.get("shop"));
-  const event = url.searchParams.get("event") || "view";
-
+async function handle(request, eventFromBody) {
+  const shop = await resolveShop(request);
   if (!shop) {
-    return corsResponse({ ok: false, error: "Missing shop" }, 400);
+    return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const url = new URL(request.url);
+  const rawEvent = eventFromBody ?? url.searchParams.get("event") ?? "view";
+  const event = String(rawEvent).trim().toLowerCase();
+
+  if (!ALLOWED_EVENTS.has(event)) {
+    return Response.json({ ok: false, error: "Unknown event" }, { status: 400 });
   }
 
   await recordEvent(shop, event);
-  return corsResponse({ ok: true });
-};
+  return Response.json({ ok: true });
+}
+
+export const loader = async ({ request }) => handle(request, null);
 
 export const action = async ({ request }) => {
   if (request.method === "OPTIONS") {
-    return corsResponse({}, 204);
+    return new Response(null, { status: 204 });
   }
 
-  const url = new URL(request.url);
-  let shop = url.searchParams.get("shop") || "";
-  let event = url.searchParams.get("event") || "view";
-
+  // The event name may arrive in a JSON body (sendBeacon / fetch) or as a
+  // form field. The `shop` field some clients also send is deliberately
+  // ignored in favour of the verified session.
+  let eventFromBody = null;
   try {
     const contentType = request.headers.get("content-type") || "";
     if (contentType.includes("form")) {
       const formData = await request.formData();
-      if (formData.get("shop")) shop = formData.get("shop");
-      if (formData.get("event")) event = formData.get("event");
+      eventFromBody = formData.get("event");
     } else {
       const text = await request.text();
       if (text) {
         try {
-          const body = JSON.parse(text);
-          if (body.shop) shop = body.shop;
-          if (body.event) event = body.event;
-        } catch (_) {}
+          eventFromBody = JSON.parse(text)?.event ?? null;
+        } catch {
+          // Malformed body: fall back to the query string.
+        }
       }
     }
-  } catch (_) {}
-
-  shop = sanitizeShop(shop);
-
-  if (!shop) {
-    return corsResponse({ ok: false, error: "Missing shop parameter" }, 400);
+  } catch {
+    // Unreadable body: fall back to the query string.
   }
 
-  await recordEvent(shop, event);
-  return corsResponse({ ok: true });
+  return handle(request, eventFromBody);
 };
 
-async function recordEvent(rawShop, rawEvent) {
+async function recordEvent(shop, event) {
   try {
-    const shop = sanitizeShop(rawShop);
-    if (!shop) return;
-    const event = String(rawEvent || "view").trim().toLowerCase();
     const today = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
-
     const isClick = event === "click";
 
     await prisma.feedMetric.upsert({
-      where: {
-        shop_date: {
-          shop,
-          date: today,
-        },
-      },
+      where: { shop_date: { shop, date: today } },
       update: {
         views: isClick ? undefined : { increment: 1 },
         clicks: isClick ? { increment: 1 } : undefined,

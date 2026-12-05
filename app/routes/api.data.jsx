@@ -61,7 +61,18 @@ export const loader = async ({ request }) => {
     ]);
     trackApiResponse(shop, {});
 
-    let config = rawConfig;
+    // Deep-clone the cached config before use.
+    //
+    // The in-memory cache returns the STORED OBJECT BY REFERENCE
+    // (see MemoryCache.get in cache.server.js), and step 4 below mutates the
+    // config in place to enforce Starter-plan limits. Without this clone those
+    // restrictions get written back into the cached entry for the whole
+    // CACHE_TTL.CONFIG window (30 min), which means:
+    //   • a merchant who upgrades to Pro keeps seeing Starter limits until the
+    //     entry expires, and
+    //   • the admin UI, which reads the same cache key, shows the merchant's
+    //     own saved settings silently clamped (e.g. desktopLimit forced to 12).
+    let config = rawConfig ? structuredClone(rawConfig) : rawConfig;
     let instaData = rawInstaData;
 
     // ── 3. Fallback to default if no config exists ───────────────────────────

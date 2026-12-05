@@ -166,6 +166,24 @@ class RedisCache {
 let _cacheInstance = null;
 
 /**
+ * Reduce a Redis connection string to `host:port` for safe logging.
+ *
+ * REDIS_URL is of the form redis://user:password@host:port, so logging it
+ * verbatim leaks the password into the platform's log stream.
+ *
+ * @param {string} url
+ * @returns {string} host:port, or a fixed placeholder if the URL won't parse.
+ */
+function safeRedisTarget(url) {
+  try {
+    const { hostname, port } = new URL(url);
+    return port ? `${hostname}:${port}` : hostname;
+  } catch {
+    return "(unparseable REDIS_URL)";
+  }
+}
+
+/**
  * Returns the singleton cache instance.
  * Tries Redis first; falls back to in-memory.
  * @returns {Promise<MemoryCache|RedisCache>}
@@ -186,7 +204,9 @@ async function getCache() {
       });
       await client.connect();
       _cacheInstance = new RedisCache(client);
-      console.info("[Cache] Redis connected:", redisUrl);
+      // Log the host only — REDIS_URL embeds the password, and this line was
+      // writing it into the platform logs on every boot.
+      console.info("[Cache] Redis connected:", safeRedisTarget(redisUrl));
     } catch (err) {
       console.warn("[Cache] Redis unavailable, using in-memory cache:", err.message);
       _cacheInstance = new MemoryCache();
