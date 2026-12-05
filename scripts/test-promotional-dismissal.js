@@ -1,3 +1,22 @@
+/**
+ * ⚠️  STALE — not part of `npm test`.
+ *
+ * An ad-hoc script that asserts on the SOURCE TEXT of route files. Test 3
+ * ("review reward card dismissal") already fails on this branch and did so
+ * before the code audit: the strings it looks for
+ * (`review_reward_card_dismissed`, `handleDismissReviewRewardCard`,
+ * `isReviewRewardCardDismissed`) have never existed in app/routes/app._index.jsx
+ * in this branch's history. Either the feature was removed or it never landed.
+ *
+ * It lives in scripts/ and `npm test` only picks up tests/**, so it does not
+ * break the build. Decide whether to restore the feature, update the
+ * assertions, or delete this file.
+ *
+ * Note also that grepping source text is a brittle way to test behaviour — it
+ * breaks on any refactor that moves code between files, without anything
+ * actually being wrong.
+ */
+
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

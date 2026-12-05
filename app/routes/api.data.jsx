@@ -26,6 +26,7 @@ import {
 } from "../instagramApi.server.js";
 import { withRateLimit } from "../rateLimiter.server.js";
 import { invalidateResource } from "../cache.server.js";
+import { applyPlanLimits } from "../services/planLimits.js";
 
 // ── How old (ms) instaData can be before we trigger a background refresh ──
 const REFRESH_THRESHOLD_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -213,18 +214,10 @@ export const loader = async ({ request }) => {
     // see trackGraphQLResponse in rateLimiter.server.js. The previous
     // `trackApiResponse(shop, {})` call here could never record anything.
 
-    // Deep-clone the cached config before use.
-    //
-    // The in-memory cache returns the STORED OBJECT BY REFERENCE
-    // (see MemoryCache.get in cache.server.js), and step 4 below mutates the
-    // config in place to enforce Starter-plan limits. Without this clone those
-    // restrictions get written back into the cached entry for the whole
-    // CACHE_TTL.CONFIG window (30 min), which means:
-    //   • a merchant who upgrades to Pro keeps seeing Starter limits until the
-    //     entry expires, and
-    //   • the admin UI, which reads the same cache key, shows the merchant's
-    //     own saved settings silently clamped (e.g. desktopLimit forced to 12).
-    let config = rawConfig ? structuredClone(rawConfig) : rawConfig;
+    // `applyPlanLimits` (step 4) deep-copies before applying entitlements, so
+    // the cached object this may alias is never mutated. Read the note in
+    // app/services/planLimits.js before changing that.
+    let config = rawConfig;
     let instaData = rawInstaData;
 
     // ── 3. Fallback to default if no config exists ───────────────────────────
@@ -292,18 +285,9 @@ export const loader = async ({ request }) => {
     }
 
     // ── 4. Enforce Restrictions for Starter Plan ─────────────────────────────
-    if (!isPro) {
-      config.aiCommentModeration = false; // Force AI Sentiment Moderation off on Starter plan
-      if (config.postFeed) {
-        config.postFeed.removeWatermark = false; // Force watermark
-        config.postFeed.load = false;           // Force no infinite scroll
-        config.postFeed.sortBy = "latest";       // Force latest
-        if (config.postFeed.desktopLimit > 12)  config.postFeed.desktopLimit = 12;
-      }
-      if (config.stories) {
-        config.stories.sortBy = "latest";       // Force latest
-      }
-    }
+    // Pure function, returns a new object — see app/services/planLimits.js for
+    // why this must never mutate the (cache-aliased) config in place.
+    config = applyPlanLimits(config, isPro);
 
     // ── 5. Auto-refresh stale Instagram data in the background ──────────────
     if (config.instagramHandle) {

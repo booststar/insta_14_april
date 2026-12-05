@@ -9,7 +9,10 @@ embedded = true
 automatically_update_urls_on_dev = true
 
 [webhooks]
-api_version = "2025-07"
+# Must track ApiVersion in app/shopify.server.js (ApiVersion.October25 =
+# "2025-10"). These had drifted apart, so webhook payloads arrived on an older
+# version than the one the app's own Admin API calls used.
+api_version = "2025-10"
 
   [[webhooks.subscriptions]]
   uri = "/webhooks/products/create"

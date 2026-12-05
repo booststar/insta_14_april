@@ -2,7 +2,10 @@ import "@shopify/shopify-app-react-router/adapters/node";
 import dns from "node:dns";
 try {
   dns.setDefaultResultOrder("ipv4first");
-} catch (e) {}
+} catch {
+  // setDefaultResultOrder is unavailable on some Node builds; the platform
+  // default order is an acceptable fallback.
+}
 import {
   ApiVersion,
   AppDistribution,
@@ -11,13 +14,37 @@ import {
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import prisma from "./db.server";
 import { sendWelcomeEmail, sendReinstallEmail } from "./utils/email.server";
+import { maskEmail } from "./utils/redact.server.js";
+
+/**
+ * Read a required environment variable, failing loudly if it is missing.
+ *
+ * These used to fall back to `""`. An empty API secret does not fail at
+ * startup — it fails later, as every HMAC comparison silently not matching,
+ * which presents as "OAuth is broken" or "webhooks don't arrive" rather than
+ * "you forgot an environment variable". Crashing at boot is far cheaper to
+ * diagnose than a running app that rejects every signature.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+function requireEnv(name) {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(
+      `[config] Missing required environment variable ${name}. ` +
+        `See .env.example. The app cannot authenticate requests without it.`
+    );
+  }
+  return value;
+}
 
 const shopify = shopifyApp({
-  apiKey: process.env.SHOPIFY_API_KEY,
-  apiSecretKey: process.env.SHOPIFY_API_SECRET || "",
+  apiKey: requireEnv("SHOPIFY_API_KEY"),
+  apiSecretKey: requireEnv("SHOPIFY_API_SECRET"),
   apiVersion: ApiVersion.October25,
   scopes: process.env.SCOPES?.split(","),
-  appUrl: process.env.SHOPIFY_APP_URL || "",
+  appUrl: requireEnv("SHOPIFY_APP_URL"),
   authPathPrefix: "/auth",
   sessionStorage: new PrismaSessionStorage(prisma),
   distribution: AppDistribution.AppStore,
@@ -118,7 +145,7 @@ async function sendPostInstallEmail({ admin, session }) {
             topic: "app/uninstalled",
           },
         }).catch(() => {});
-        console.log(`[Email] Reinstall welcome-back email sent to ${shopEmail} for ${session.shop}`);
+        console.log(`[Email] Reinstall welcome-back email sent to ${maskEmail(shopEmail)} for ${session.shop}`);
       } else {
         // First time installation: Send standard welcome email
         await sendWelcomeEmail({
@@ -127,7 +154,7 @@ async function sendPostInstallEmail({ admin, session }) {
           shopName,
           myshopifyDomain,
         });
-        console.log(`[Email] First-time Welcome email sent to ${shopEmail} for ${session.shop}`);
+        console.log(`[Email] First-time Welcome email sent to ${maskEmail(shopEmail)} for ${session.shop}`);
       }
     }
   } catch (error) {

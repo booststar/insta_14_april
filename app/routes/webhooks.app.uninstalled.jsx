@@ -23,6 +23,7 @@
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { sendUninstallEmail } from "../utils/email.server";
+import { maskEmail } from "../utils/redact.server.js";
 
 export const action = async ({ request }) => {
   const { shop, session, topic, payload, webhookId } =
@@ -60,7 +61,7 @@ export const action = async ({ request }) => {
       // Deliberately not awaited: see the note in the file header.
       sendUninstallEmail({ to: merchantEmail, shop, shopName })
         .then(() =>
-          console.log(`[Uninstall] Recovery email sent to ${merchantEmail} for ${shop}`)
+          console.log(`[Uninstall] Recovery email sent to ${maskEmail(merchantEmail)} for ${shop}`)
         )
         .catch((err) =>
           console.warn(

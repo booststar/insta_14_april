@@ -31,6 +31,12 @@ model Session {
   emailVerified Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
+
+  // Sessions are looked up and deleted by shop on hot paths —
+  // unauthenticated.admin(shop) on every app-proxy fallback, and
+  // session.deleteMany({ where: { shop } }) on uninstall. Without this the
+  // query is a full table scan that grows with every install.
+  @@index([shop])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
