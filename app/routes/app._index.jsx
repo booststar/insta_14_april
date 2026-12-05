@@ -66,9 +66,53 @@ import {
   MagicIcon,
   SettingsIcon,
   EmailIcon,
-  LockIcon,
-  RefreshIcon,
+  LockIcon,
 } from "@shopify/polaris-icons";
+import {
+  CANVAS_BG,
+  DashCard,
+  DashRow,
+  DeltaTiles,
+  CapabilityGrid,
+  Icon as LineIcon,
+  Pill,
+  primaryButtonStyle,
+  secondaryButtonStyle,
+  linkButtonStyle,
+} from "../components/dashboardUI.jsx";
+
+/**
+ * The capability grid shown on the dashboard. Static copy, so it lives at
+ * module scope rather than being rebuilt on every render.
+ *
+ * Each icon name must exist in dashboardUI's Icon switch — an unknown name
+ * renders nothing rather than throwing, so check it when adding an entry.
+ */
+const FEED_CAPABILITIES = [
+  { name: "12 feed layouts", desc: "Grid, slider, highlight, reels wall, masonry and marquee.", icon: "grid" },
+  { name: "Shoppable tags", desc: "Link any post to a product so a photo leads to a product page.", icon: "tag" },
+  { name: "Story highlights", desc: "Show your Instagram highlights as a story bar above the feed.", icon: "layers" },
+  { name: "Reels and video", desc: "Plays video posts inline, with carousels expanded in a lightbox.", icon: "image" },
+  { name: "Design presets", desc: "Typography, spacing and follow-button styling without theme code.", icon: "palette" },
+  { name: "Live preview", desc: "See the exact storefront rendering while you configure it.", icon: "eye" },
+  { name: "Scheduled sync", desc: "Posts refresh in the background and are served from cache.", icon: "refresh" },
+  { name: "Feed analytics", desc: "Daily views and clicks, aggregated per store.", icon: "chart" },
+  { name: "Auto product matching", desc: "Suggests products for a post from its caption and hashtags.", icon: "sparkle" },
+  { name: "No theme edits", desc: "Installs as a theme app embed and app block — no Liquid changes.", icon: "bolt" },
+  { name: "Self-contained render", desc: "Shadow DOM, so your theme's CSS and the feed cannot collide.", icon: "lock" },
+  { name: "Email support", desc: "Reach us from the dashboard; we reply to the store's address.", icon: "chat" },
+];
+
+/**
+ * Before/after tiles. Deliberately behavioural statements, not numbers: the
+ * app does not measure a "before" state, and inventing one would be a lie.
+ */
+const FEED_DELTA_TILES = [
+  { label: "Social proof", before: "No Instagram presence on-site", after: "Live feed on your storefront" },
+  { label: "Path to product", before: "Photos are a dead end", after: "Tagged posts link to products" },
+  { label: "Content upkeep", before: "Manual image uploads", after: "Posts sync automatically" },
+  { label: "Theme risk", before: "Custom Liquid edits", after: "App block, no theme code" },
+];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Renders plain text with any bare URLs turned into clickable links.
@@ -3720,6 +3764,7 @@ export default function Index() {
 
   return (
     <Page fullWidth>
+      <div className="instafeed-dash">
       <BlockStack gap="400">
         <style>{`
           @media (max-width: 1024px) {
@@ -3730,24 +3775,42 @@ export default function Index() {
               position: static !important;
             }
           }
+          /* Dashboard canvas — cards are white on flat grey, matching the
+             Speed Expert admin home page. Scoped to this route's wrapper. */
+          .instafeed-dash { background: ${CANVAS_BG}; padding: 16px; border-radius: 12px; }
+          @media (max-width: 600px) {
+            .instafeed-dash { padding: 10px; border-radius: 0; }
+          }
         `}</style>
-        {/* ── 1. Top Header Bar ── */}
-        <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-          <InlineStack gap="300" blockAlign="center" wrap>
-            <Text variant="headingLg" as="h1" fontWeight="bold">
-              Instagram Feed
-            </Text>
+        {/* ── 1. Top Header Bar ──────────────────────────────────────────── */}
+        {/* Dashboard heading in the Speed Expert idiom: a plain 20/700 title,
+            a status pill rather than a Polaris badge, and text-only actions on
+            the right so nothing competes with the cards below. */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+            padding: "0 4px 4px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h1 style={{ fontSize: 20, fontWeight: 700, color: "#1a1a1a", margin: 0 }}>Dashboard</h1>
             {allTasksDone ? (
-              <Badge tone="success">Live on Store</Badge>
+              <Pill tone="success" icon="check">
+                Live on store
+              </Pill>
             ) : (
-              <Badge tone="attention">Setup Required</Badge>
+              <Pill tone="warning">{`${onboardingCompletedCount}/5 set up`}</Pill>
             )}
-          </InlineStack>
+          </div>
 
-          <InlineStack gap="200" blockAlign="center">
-            <Button
-              variant="plain"
-              size="slim"
+          <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              style={linkButtonStyle}
               onClick={() => {
                 if (isSetupGuideVisible) {
                   handleDismissOnboarding();
@@ -3756,144 +3819,115 @@ export default function Index() {
                 }
               }}
             >
-              {isSetupGuideVisible ? "Hide Checklist" : `Show Checklist (${onboardingCompletedCount}/5)`}
-            </Button>
+              <LineIcon name="checklist" size={13} />
+              {isSetupGuideVisible ? "Hide checklist" : `Show checklist (${onboardingCompletedCount}/5)`}
+            </button>
             {allTasksDone && (
-              <Button
-                variant="plain"
-                icon={ExternalIcon}
+              <button
+                type="button"
+                style={linkButtonStyle}
                 onClick={() => window.open(storefrontPreviewUrl, "_blank")}
               >
-                View on Live Store ↗
-              </Button>
+                View on live store <LineIcon name="externalLink" size={13} />
+              </button>
             )}
-          </InlineStack>
-        </InlineStack>
+          </div>
+        </div>
 
-        {/* ── Theme Status (Shopify Mandatory Requirement: App Embed & App Block Status) ── */}
+        {/* ── Storefront feed layer (App Embed + App Block status) ───────── */}
+        {/* Shopify requires the app to surface theme-embed status. Presented
+            as one "Get set up" card with a row per requirement, rather than
+            two side-by-side tiles: a row list makes the remaining work read
+            top-to-bottom and keeps the action buttons in one column. */}
         <div id="theme-status-card">
-          <Card padding="300">
-            <BlockStack gap="200">
-              <div style={{ marginBottom: "10px" }}>
-                <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                  <InlineStack gap="200" blockAlign="center" wrap>
-                    <Text variant="headingSm" as="h2" fontWeight="bold">
-                      Theme Status
-                    </Text>
-                    <Badge tone={dynamicEmbedActive && dynamicSectionActive ? "success" : "attention"}>
-                      {dynamicEmbedActive && dynamicSectionActive ? "All Active" : "Action Required"}
-                    </Badge>
-                    <Text variant="bodySm" tone="subdued">
-                      Theme: <strong>{currentThemeName || loaderData.themeName || "Live Theme"}</strong>
-                      {loaderData.isLiveTheme !== false ? " (Live)" : ""}
-                    </Text>
-                  </InlineStack>
-
-                  <InlineStack gap="150" blockAlign="center" wrap>
-                    {loaderData.allThemes && loaderData.allThemes.length > 1 && (
-                      <div style={{ width: "160px" }}>
-                        <Select
-                          label="Theme"
-                          labelHidden
-                          options={loaderData.allThemes.map((t) => ({
-                            label: `${t.name}${t.isLive ? " (Live)" : ""}`,
-                            value: t.id,
-                          }))}
-                          value={activeThemeId}
-                          onChange={handleSelectTheme}
-                        />
-                      </div>
-                    )}
-                    <Button
-                      size="slim"
-                      icon={RefreshIcon}
-                      loading={isVerifyingEmbed}
-                      onClick={() => handleVerifyEmbed(false)}
-                    >
-                      Refresh Status
-                    </Button>
-                  </InlineStack>
-                </InlineStack>
-              </div>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                  gap: "10px",
-                }}
-              >
-                {/* 1. App Embed Status */}
-                <Box
-                  padding="200"
-                  background="bg-surface-secondary"
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={dynamicEmbedActive ? "border-success" : "border-critical"}
+          <DashCard
+            icon="bolt"
+            title="Storefront feed layer"
+            pill={
+              dynamicEmbedActive && dynamicSectionActive ? (
+                <Pill tone="success" icon="check">Active</Pill>
+              ) : (
+                <Pill tone="warning">Action required</Pill>
+              )
+            }
+            actions={
+              <>
+                {loaderData.allThemes && loaderData.allThemes.length > 1 && (
+                  <div style={{ width: "170px" }}>
+                    <Select
+                      label="Theme"
+                      labelHidden
+                      options={loaderData.allThemes.map((t) => ({
+                        label: `${t.name}${t.isLive ? " (Live)" : ""}`,
+                        value: t.id,
+                      }))}
+                      value={activeThemeId}
+                      onChange={handleSelectTheme}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  style={{ ...secondaryButtonStyle, opacity: isVerifyingEmbed ? 0.7 : 1 }}
+                  disabled={isVerifyingEmbed}
+                  onClick={() => handleVerifyEmbed(false)}
                 >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="150">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "8px",
-                          height: "8px",
-                          borderRadius: "50%",
-                          background: dynamicEmbedActive ? "#16a34a" : "#dc2626",
-                        }}
-                      />
-                      <Text variant="bodyMd" fontWeight="semibold">
-                        App Embed
-                      </Text>
-                      <Badge tone={dynamicEmbedActive ? "success" : "critical"}>
-                        {dynamicEmbedActive ? "Enabled" : "Disabled"}
-                      </Badge>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      variant={dynamicEmbedActive ? "plain" : "primary"}
-                      icon={ExternalIcon}
+                  <LineIcon name="refresh" size={14} />
+                  {isVerifyingEmbed ? "Checking…" : "Refresh status"}
+                </button>
+              </>
+            }
+            description={
+              <>
+                {dynamicEmbedActive && dynamicSectionActive
+                  ? "Your feed is rendering on the storefront."
+                  : "Finish the steps below to show your Instagram feed on the storefront."}
+                {"  "}
+                <span style={{ color: "#6b7280" }}>
+                  Theme: <strong>{currentThemeName || loaderData.themeName || "Live Theme"}</strong>
+                  {loaderData.isLiveTheme !== false ? " (Live)" : ""}
+                </span>
+              </>
+            }
+          >
+            <div style={{ borderTop: "1px solid #e3e3e3" }}>
+              <DashRow
+                first
+                title="App embed"
+                description="Loads the feed runtime on your storefront. Required before the feed can render."
+                action={
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Pill tone={dynamicEmbedActive ? "success" : "critical"} icon={dynamicEmbedActive ? "check" : "alert"}>
+                      {dynamicEmbedActive ? "Enabled" : "Disabled"}
+                    </Pill>
+                    <button
+                      type="button"
+                      style={dynamicEmbedActive ? secondaryButtonStyle : primaryButtonStyle}
                       onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
                     >
-                      {dynamicEmbedActive ? "Configure ↗" : "Enable in Theme ↗"}
-                    </Button>
-                  </InlineStack>
-                </Box>
-
-                {/* 2. App Block Status */}
-                <Box
-                  padding="200"
-                  background="bg-surface-secondary"
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={dynamicSectionActive ? "border-success" : "border-attention"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="150">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "8px",
-                          height: "8px",
-                          borderRadius: "50%",
-                          background: dynamicSectionActive ? "#16a34a" : "#d97706",
-                        }}
-                      />
-                      <Text variant="bodyMd" fontWeight="semibold">
-                        App Block
-                      </Text>
-                      <Badge tone={dynamicSectionActive ? "success" : "attention"}>
-                        {dynamicSectionActive
-                          ? blockLocations.length > 0
-                            ? `Active on: ${blockLocations.join(", ")}`
-                            : "Active on: Home page"
-                          : "Inactive / Not Added"}
-                      </Badge>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      variant={dynamicSectionActive ? "plain" : "primary"}
-                      icon={ExternalIcon}
+                      {dynamicEmbedActive ? "Configure" : "Enable in theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                  </div>
+                }
+              />
+              <DashRow
+                title="App block"
+                description={
+                  dynamicSectionActive
+                    ? blockLocations.length > 0
+                      ? `Placed on: ${blockLocations.join(", ")}`
+                      : "Placed on: Home page"
+                    : "Place the feed section where you want it to appear."
+                }
+                action={
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Pill tone={dynamicSectionActive ? "success" : "warning"} icon={dynamicSectionActive ? "check" : undefined}>
+                      {dynamicSectionActive ? "Active" : "Not added"}
+                    </Pill>
+                    <button
+                      type="button"
+                      style={dynamicSectionActive ? secondaryButtonStyle : primaryButtonStyle}
                       onClick={() =>
                         window.open(
                           dynamicSectionActive ? themeEditorGeneralUrl : themeAddSectionUrl,
@@ -3901,14 +3935,37 @@ export default function Index() {
                         )
                       }
                     >
-                      {dynamicSectionActive ? "Edit in Theme ↗" : "Add to Theme ↗"}
-                    </Button>
-                  </InlineStack>
-                </Box>
-              </div>
-            </BlockStack>
-          </Card>
+                      {dynamicSectionActive ? "Edit in theme" : "Add to theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                  </div>
+                }
+              />
+            </div>
+          </DashCard>
         </div>
+
+        {/* ── How it works ───────────────────────────────────────────────── */}
+        <DashCard
+          icon="info"
+          title="How it works"
+          description="Your Instagram posts are fetched on a schedule and cached, then rendered on your storefront by a self-contained web component. Shoppable tags link a post to a product, so a visitor can go from a photo to the product page in one tap — no theme code changes required."
+        />
+
+        {/* ── What you get ───────────────────────────────────────────────── */}
+        {/* A capability grid so a merchant who has just installed can see the
+            scope of the feature set without clicking through every section. */}
+        <DashCard icon="grid" title="What you get">
+          <CapabilityGrid items={FEED_CAPABILITIES} />
+        </DashCard>
+
+        {/* ── Before vs after ────────────────────────────────────────────── */}
+        {/* Makes the app's effect legible without inventing a metric: each
+            tile states the storefront behaviour before and after, not a
+            measured number we do not have. */}
+        <DashCard icon="trendUp" title="Before vs after — storefront impact">
+          <DeltaTiles tiles={FEED_DELTA_TILES} />
+        </DashCard>
 
         {/* ── Setup & Onboarding Guide ── */}
         {isSetupGuideVisible && (
@@ -6035,6 +6092,7 @@ export default function Index() {
           </Modal.Section>
         </Modal>
       </BlockStack>
+      </div>
     </Page>
   );
 }
