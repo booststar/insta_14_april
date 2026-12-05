@@ -62,18 +62,14 @@ export async function logEmailEvent({ id, shop, emailType, recipient, subject, s
         },
       });
     } else {
-      const logId = id || "cmv_" + Math.random().toString(36).substring(2, 12);
-      return await prisma.$executeRawUnsafe(
-        'INSERT INTO "EmailLog" ("id", "shop", "emailType", "recipient", "subject", "status", "messageId", "error", "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())',
-        logId,
-        shop || "unknown",
-        emailType,
-        recipient || "",
-        subject || "",
-        status,
-        messageId || null,
-        error ? String(error).slice(0, 500) : null
+      // Removed a Postgres-only raw INSERT (quoted identifiers, $n
+      // placeholders) that threw on the supported MySQL local-dev setup.
+      // A stale generated Prisma client is fixed by `npx prisma generate`.
+      console.warn(
+        "[EmailLog] prisma.emailLog is unavailable; the generated Prisma " +
+          "client is stale. Run `npx prisma generate`. Log entry skipped."
       );
+      return null;
     }
   } catch (err) {
     console.error("[EmailLog] Failed to record email log:", err.message);
@@ -1456,8 +1452,13 @@ export async function resendEmailById({ logId, targetEmail = null }) {
   if (prisma?.emailLog) {
     log = await prisma.emailLog.findUnique({ where: { id: logId } });
   } else {
-    const rows = await prisma.$queryRawUnsafe('SELECT * FROM "EmailLog" WHERE "id" = $1 LIMIT 1', logId);
-    log = rows?.[0] || null;
+    // Removed a Postgres-only raw SELECT that threw on the supported MySQL
+    // local-dev setup. A stale client is fixed by `npx prisma generate`.
+    console.warn(
+      "[resendEmailById] prisma.emailLog is unavailable; the generated Prisma " +
+        "client is stale. Run `npx prisma generate`."
+    );
+    return { success: false, error: "Email log storage unavailable" };
   }
 
   if (!log) {

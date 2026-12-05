@@ -177,6 +177,27 @@ export function trackApiResponse(shop, headers, gqlCost = null) {
 }
 
 /**
+ * Record bucket state from a parsed GraphQL response body.
+ *
+ * Shopify returns the remaining query cost under `extensions.cost`, so this is
+ * the only place the real bucket level is observable for GraphQL calls.
+ *
+ * Callers used to invoke `trackApiResponse(shop, {})` with an empty object,
+ * which made `parseRestBucket` return null — so `updateBucket` never ran, the
+ * bucket stayed empty, and `getThrottleDelayMs` always returned 0. The limiter
+ * was wired up but blind.
+ *
+ * @param {string} shop
+ * @param {{ extensions?: { cost?: object } }} json  parsed GraphQL response
+ */
+export function trackGraphQLResponse(shop, json) {
+  const cost = json?.extensions?.cost;
+  if (!cost) return;
+  const bucket = parseGraphQLCost(cost);
+  if (bucket) updateBucket(shop, bucket);
+}
+
+/**
  * Log current bucket state for a shop (useful for debugging).
  * @param {string} shop
  */

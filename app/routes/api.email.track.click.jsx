@@ -20,10 +20,13 @@ export async function loader({ request }) {
           },
         });
       } else {
-        await prisma.$executeRawUnsafe(
-          'UPDATE "EmailLog" SET "clickCount" = "clickCount" + 1, "openCount" = GREATEST("openCount", 1), "clickedAt" = NOW(), "openedAt" = COALESCE("openedAt", NOW()), "lastClickedUrl" = $1 WHERE "id" = $2',
-          targetUrl.slice(0, 500),
-          logId
+        // Removed a Postgres-only raw-SQL fallback (quoted identifiers, $n
+        // placeholders, GREATEST) that threw on the supported MySQL local-dev
+        // setup. Reaching this branch means the generated Prisma client is
+        // stale; `npx prisma generate` is the fix, not hand-written SQL.
+        console.warn(
+          "[Email Click Tracker] prisma.emailLog is unavailable; the generated " +
+            "Prisma client is stale. Run `npx prisma generate`. Click not recorded."
         );
       }
     } catch (e) {

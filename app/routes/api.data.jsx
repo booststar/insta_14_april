@@ -24,11 +24,94 @@ import {
   checkProPlan,
   fetchAllInstagramMedia,
 } from "../instagramApi.server.js";
-import { trackApiResponse, withRateLimit } from "../rateLimiter.server.js";
+import { withRateLimit } from "../rateLimiter.server.js";
 import { invalidateResource } from "../cache.server.js";
 
 // ── How old (ms) instaData can be before we trigger a background refresh ──
 const REFRESH_THRESHOLD_MS = 6 * 60 * 60 * 1000; // 6 hours
+
+/**
+ * Shops with a background Instagram refresh already running in this process.
+ *
+ * Without this guard, the moment a busy shop's feed crossed
+ * REFRESH_THRESHOLD_MS EVERY concurrent storefront request kicked off its own
+ * full `fetchAllInstagramMedia` crawl and its own `metafieldsSet` write —
+ * burning Instagram API quota and Shopify mutation cost in direct proportion
+ * to traffic, exactly when traffic was highest.
+ *
+ * @type {Set<string>}
+ */
+const _refreshing = new Set();
+
+/**
+ * Re-crawl Instagram for `shop` and persist the result to the shop metafield.
+ *
+ * Fire-and-forget by design: callers must not await this, because it runs on
+ * the storefront's critical path. At most one refresh per shop runs at a time
+ * per process.
+ *
+ * @param {object} params
+ * @param {object} params.admin   authenticated Admin API client
+ * @param {string} params.shop
+ * @param {string} params.handle  Instagram handle to crawl
+ * @param {string} params.reason  for logging: "stale" | "initial-populate"
+ */
+function refreshInstaDataInBackground({ admin, shop, handle, reason }) {
+  if (_refreshing.has(shop)) return;
+  _refreshing.add(shop);
+
+  (async () => {
+    try {
+      const freshData = await fetchAllInstagramMedia(handle, shop);
+      if (!freshData) return;
+
+      const shopRes = await admin.graphql(`{ shop { id } }`);
+      const shopJson = await shopRes.json();
+      const shopId = shopJson.data?.shop?.id;
+      if (!shopId) return;
+
+      const res = await admin.graphql(
+        `mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {
+          metafieldsSet(metafields: $metafields) {
+            userErrors { message }
+          }
+        }`,
+        {
+          variables: {
+            metafields: [
+              {
+                ownerId: shopId,
+                namespace: "ai_instafeed",
+                key: "insta_data",
+                type: "json",
+                value: JSON.stringify(freshData),
+              },
+            ],
+          },
+        }
+      );
+
+      // The previous code ignored userErrors, so a rejected write looked like
+      // a success and the stale data silently persisted.
+      const errors = (await res.json())?.data?.metafieldsSet?.userErrors ?? [];
+      if (errors.length) {
+        console.warn(
+          `[api.data] metafieldsSet rejected for ${shop}:`,
+          errors.map((e) => e.message).join("; ")
+        );
+        return;
+      }
+
+      // Bust cache so subsequent requests get fresh data
+      await invalidateResource(shop, "insta_data");
+      console.info(`[api.data] Background refresh (${reason}) complete for ${shop}.`);
+    } catch (e) {
+      console.warn(`[api.data] Background refresh (${reason}) failed for ${shop}:`, e.message);
+    } finally {
+      _refreshing.delete(shop);
+    }
+  })();
+}
 
 export const loader = async ({ request }) => {
   // ── 1. Authenticate as app-proxy ─────────────────────────────────────────
@@ -59,7 +142,10 @@ export const loader = async ({ request }) => {
       withRateLimit(shop, () => fetchShopConfig(admin, shop)),
       withRateLimit(shop, () => fetchShopInstaData(admin, shop)),
     ]);
-    trackApiResponse(shop, {});
+    // Bucket state is now recorded inside the fetchers themselves, where the
+    // GraphQL response body (and its extensions.cost) is actually available —
+    // see trackGraphQLResponse in rateLimiter.server.js. The previous
+    // `trackApiResponse(shop, {})` call here could never record anything.
 
     // Deep-clone the cached config before use.
     //
@@ -153,95 +239,34 @@ export const loader = async ({ request }) => {
       }
     }
 
-    // ── 5. Auto-refresh stale Instagram data in the background (Non-blocking) ─
-    if (instaData && config.instagramHandle) {
-      const crawledAt = instaData._crawledAt ? new Date(instaData._crawledAt).getTime() : 0;
+    // ── 5. Auto-refresh stale Instagram data in the background ──────────────
+    if (config.instagramHandle) {
+      const crawledAt = instaData?._crawledAt
+        ? new Date(instaData._crawledAt).getTime()
+        : 0;
       const ageMs = Date.now() - crawledAt;
 
-      const hasCarouselAlbums = instaData.media?.data?.some(item => item.media_type === "CAROUSEL_ALBUM");
-      const hasChildrenField = instaData.media?.data?.some(item => item.children?.data?.length > 0);
+      const hasCarouselAlbums = instaData?.media?.data?.some(
+        (item) => item.media_type === "CAROUSEL_ALBUM"
+      );
+      const hasChildrenField = instaData?.media?.data?.some(
+        (item) => item.children?.data?.length > 0
+      );
       const needsUpgradeToChildren = hasCarouselAlbums && !hasChildrenField;
 
-      if (ageMs > REFRESH_THRESHOLD_MS || needsUpgradeToChildren) {
-        // Fire-and-forget background refresh (never blocks the customer response)
-        (async () => {
-          try {
-            const freshData = await fetchAllInstagramMedia(config.instagramHandle, shop);
-            if (!freshData) return;
+      const needsRefresh =
+        !instaData || ageMs > REFRESH_THRESHOLD_MS || needsUpgradeToChildren;
 
-            const shopRes = await admin.graphql(`{ shop { id } }`);
-            const shopJson = await shopRes.json();
-            const shopId = shopJson.data?.shop?.id;
-            if (!shopId) return;
-
-            await admin.graphql(
-              `mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {
-                metafieldsSet(metafields: $metafields) {
-                  userErrors { message }
-                }
-              }`,
-              {
-                variables: {
-                  metafields: [
-                    {
-                      ownerId: shopId,
-                      namespace: "ai_instafeed",
-                      key: "insta_data",
-                      type: "json",
-                      value: JSON.stringify(freshData),
-                    },
-                  ],
-                },
-              }
-            );
-
-            // Bust cache so subsequent requests get fresh data
-            await invalidateResource(shop, "insta_data");
-            console.info(`[api.data] Background refresh complete for ${shop}.`);
-          } catch (e) {
-            console.warn(`[api.data] Background refresh failed for ${shop}:`, e.message);
-          }
-        })();
+      if (needsRefresh) {
+        // Fire-and-forget; never blocks the customer response.
+        refreshInstaDataInBackground({
+          admin,
+          shop,
+          handle: config.instagramHandle,
+          reason: !instaData ? "initial-populate" : "stale",
+        });
       }
-    } else if (!instaData && config.instagramHandle) {
-      // Background populate if no data exists yet
-      (async () => {
-        try {
-          const freshData = await fetchAllInstagramMedia(config.instagramHandle, shop);
-          if (freshData) {
-            const shopRes = await admin.graphql(`{ shop { id } }`);
-            const shopJson = await shopRes.json();
-            const shopId = shopJson.data?.shop?.id;
-            if (shopId) {
-              await admin.graphql(
-                `mutation metafieldsSet($metafields: [MetafieldsSetInput!]!) {
-                  metafieldsSet(metafields: $metafields) {
-                    userErrors { message }
-                  }
-                }`,
-                {
-                  variables: {
-                    metafields: [
-                      {
-                        ownerId: shopId,
-                        namespace: "ai_instafeed",
-                        key: "insta_data",
-                        type: "json",
-                        value: JSON.stringify(freshData),
-                      },
-                    ],
-                  },
-                }
-              );
-              await invalidateResource(shop, "insta_data");
-            }
-          }
-        } catch (e) {
-          console.warn(`[api.data] Background initial fetch failed for ${shop}:`, e.message);
-        }
-      })();
     }
-
     // ── 6. Minify payload and return response with Edge / CDN Cache Headers ──
     const DEFAULT_SHOPIFY_MEDIA = [
       {

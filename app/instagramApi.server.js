@@ -16,6 +16,7 @@ import fs from "fs";
 import path from "path";
 import axios from "axios";
 import { cacheGetOrSet, cacheStaleWhileRevalidate, CACHE_TTL } from "./cache.server.js";
+import { trackGraphQLResponse } from "./rateLimiter.server.js";
 
 /**
  * Retrieve Facebook access token with dynamic fallback to .env
@@ -447,6 +448,7 @@ export async function fetchShopifyProducts(admin, shop, limit = 50) {
       `, { variables: { first: limit } });
 
       const json     = await res.json();
+      trackGraphQLResponse(shop, json);
       const products = json.data?.products?.edges?.map((e) => e.node) ?? [];
       console.info(`[Shopify] Fetched ${products.length} products for ${shop}`);
       return products;
@@ -492,6 +494,7 @@ export async function fetchShopifyOrders(admin, shop, limit = 50) {
       `, { variables: { first: limit } });
 
       const json   = await res.json();
+      trackGraphQLResponse(shop, json);
       const orders = json.data?.orders?.edges?.map((e) => e.node) ?? [];
       console.info(`[Shopify] Fetched ${orders.length} orders for ${shop}`);
       return orders;
@@ -534,6 +537,7 @@ export async function fetchShopifyCustomers(admin, shop, limit = 50) {
       `, { variables: { first: limit } });
 
       const json      = await res.json();
+      trackGraphQLResponse(shop, json);
       const customers = json.data?.customers?.edges?.map((e) => e.node) ?? [];
       console.info(`[Shopify] Fetched ${customers.length} customers for ${shop}`);
       return customers;
@@ -563,6 +567,7 @@ export async function fetchShopConfig(admin, shop) {
         }
       }`);
       const json = await res.json();
+      trackGraphQLResponse(shop, json);
       const raw  = json.data?.shop?.metafield?.value;
       if (!raw) return null;
 
@@ -597,6 +602,7 @@ export async function fetchShopInstaData(admin, shop) {
         }
       }`);
       const json = await res.json();
+      trackGraphQLResponse(shop, json);
       const raw = json.data?.shop?.metafield?.value;
       if (!raw) return null;
 
@@ -636,6 +642,7 @@ export async function checkProPlan(admin, shop) {
           }
         }`);
         const json = await res.json();
+        trackGraphQLResponse(shop, json);
         const subs = json.data?.appInstallation?.activeSubscriptions || [];
         // Any ACTIVE subscription starting with "Pro" or "Plus" counts as PRO
         return subs.some(s => s.status === "ACTIVE" && (s.name.includes("Pro") || s.name.includes("Plus")));

@@ -167,10 +167,14 @@ export const loader = async ({ request }) => {
         }
       });
     } else {
-      const rows = await prisma.$queryRawUnsafe(
-        'SELECT * FROM "EmailLog" ORDER BY "createdAt" DESC LIMIT 500'
+      // Removed a Postgres-only raw SELECT that threw on the supported MySQL
+      // local-dev setup. A stale client is fixed by `npx prisma generate`;
+      // until then the dashboard renders empty rather than erroring.
+      console.warn(
+        "[app.emails] prisma.emailLog is unavailable; the generated Prisma " +
+          "client is stale. Run `npx prisma generate`. Showing no logs."
       );
-      rawLogs = rows || [];
+      rawLogs = [];
       totalCount = rawLogs.length;
       sentCount = rawLogs.filter((l) => l.status === "SENT").length;
       failedCount = rawLogs.filter((l) => l.status === "FAILED").length;

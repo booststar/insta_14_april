@@ -21,9 +21,16 @@ export async function loader({ request }) {
           },
         });
       } else {
-        await prisma.$executeRawUnsafe(
-          'UPDATE "EmailLog" SET "openCount" = "openCount" + 1, "openedAt" = COALESCE("openedAt", NOW()) WHERE "id" = $1',
-          logId
+        // There used to be a hand-written SQL fallback here, but it was
+        // Postgres-only ("quoted" identifiers and $1 placeholders), so it
+        // threw on the MySQL local-dev setup that scripts/setup-db.js
+        // explicitly supports.
+        //
+        // Reaching this branch means the generated Prisma client predates the
+        // EmailLog model. Raw SQL can't fix that — regenerating can.
+        console.warn(
+          "[Email Open Tracker] prisma.emailLog is unavailable; the generated " +
+            "Prisma client is stale. Run `npx prisma generate`. Open not recorded."
         );
       }
     } catch (e) {
