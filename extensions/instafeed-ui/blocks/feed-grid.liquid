@@ -58,12 +58,22 @@
 {% endif %}
 
 <style>
-  .shopify-block.shopify-app-block,
-  .shopify-app-block,
-  .shopify-block,
-  div[class*="shopify-app-block"],
-  div[class*="shopify-block"],
-  [data-block-handle="feed-grid"] {
+  /*
+    Full-width the block that wraps THIS feed.
+
+    These selectors were previously unscoped — `.shopify-block`,
+    `.shopify-app-block` and `div[class*="shopify-block"]` with
+    `width: 100% !important` match EVERY app block in the merchant's theme,
+    including other vendors' blocks, whose layout we would then break (and get
+    blamed for). Narrowing by `:has(instafeed-grid)` restricts the override to
+    wrappers that actually contain our element.
+  */
+  .shopify-block:has(instafeed-grid),
+  .shopify-app-block:has(instafeed-grid),
+  div[class*="shopify-app-block"]:has(instafeed-grid),
+  div[class*="shopify-block"]:has(instafeed-grid),
+  [data-block-handle="feed-grid"],
+  .ai-feed-grid-section-container {
     width: 100% !important;
     max-width: 100% !important;
   }
@@ -100,8 +110,39 @@
   }
 </style>
 
-{{ 'instafeed-front.css' | asset_url | stylesheet_tag: preload: true }}
+{% comment %}
+  Warm the HTTP cache WITHOUT applying this stylesheet to the host page.
 
+  instafeed-front.css is written for the shadow roots of <instafeed-grid> /
+  <instafeed-story> / <instafeed-modal>, which each inject their own
+  <link rel="stylesheet"> from the css-url attribute. It also opens with a
+  universal reset:
+
+      :host, *, *::before, *::after { box-sizing: border-box; }
+
+  Inside a shadow root that `*` is naturally scoped. Applied to the host page
+  — which `stylesheet_tag` did — it re-boxes EVERY element in the merchant's
+  theme, so our block could shift the whole page's layout.
+
+  `rel="preload" as="style"` downloads the file without applying it, so the
+  shadow roots still hit a warm cache (preserving the LCP win), and
+  getCssUrl()'s `link[href*="instafeed-front.css"]` lookup still resolves.
+{% endcomment %}
+<link rel="preload" as="style" href="{{ 'instafeed-front.css' | asset_url }}">
+
+{% comment %}
+  Pre-rendered payload: lets the feed paint without waiting on a network round
+  trip (the LCP/CLS win), and is only emitted here, on pages that actually
+  render a feed.
+
+  ⚠️  This is the RAW metafield config — paid-plan limits are NOT applied.
+  Plan gating happens server-side in the api/data loader, and the client
+  reconciles about a second after first paint. See the matching note at the
+  revalidation call in assets/instafeed-front.js. If you make this payload
+  authoritative (so the revalidation can be dropped), the plan gate has to
+  move somewhere Liquid can see it first — e.g. persist the verified plan to
+  its own shop metafield and read it here.
+{% endcomment %}
 {% if config_meta != blank %}
 <script class="ai-instafeed-initial-data" type="application/json">
   {

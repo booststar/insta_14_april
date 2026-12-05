@@ -5,8 +5,11 @@ import plansStyles from "./styles/plans.css?url";
 export const links = () => [
   { rel: "preconnect", href: "https://cdn.shopify.com", crossOrigin: "anonymous" },
   { rel: "dns-prefetch", href: "https://cdn.shopify.com" },
+  // Still used by the admin onboarding demo products in app._index.jsx.
   { rel: "preconnect", href: "https://images.unsplash.com" },
-  { rel: "preconnect", href: "https://picsum.photos" },
+  // Dropped the picsum.photos preconnect: its placeholders and image
+  // error-fallbacks are now self-contained SVG data URIs, so this only opened
+  // a third-party connection on every admin page load.
   { rel: "preload", href: "https://cdn.shopify.com/static/fonts/inter/v4/styles.css", as: "style" },
   { rel: "stylesheet", href: "https://cdn.shopify.com/static/fonts/inter/v4/styles.css" },
   { rel: "stylesheet", href: modernStyles },

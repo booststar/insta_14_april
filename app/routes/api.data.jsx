@@ -31,6 +31,72 @@ import { invalidateResource } from "../cache.server.js";
 const REFRESH_THRESHOLD_MS = 6 * 60 * 60 * 1000; // 6 hours
 
 /**
+ * Self-contained placeholder tile as an SVG data URI.
+ *
+ * The placeholder set used to point at picsum.photos, vjs.zencdn.net,
+ * media.w3.org and interactive-examples.mdn.mozilla.net. That put third-party
+ * demo CDNs on the critical path of real customer storefronts: when one was
+ * slow or down, every shop that hadn't connected Instagram yet showed broken
+ * media. It also disclosed those visitors to services with no relationship to
+ * the merchant.
+ *
+ * A data URI needs no network at all, so there is nothing left to break.
+ *
+ * @param {string} from  gradient start colour, hex without '#'
+ * @param {string} to    gradient end colour, hex without '#'
+ */
+function placeholderTile(from, to) {
+  const svg =
+    `<svg xmlns='http://www.w3.org/2000/svg' width='800' height='800'>` +
+    `<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>` +
+    `<stop offset='0' stop-color='%23${from}'/>` +
+    `<stop offset='1' stop-color='%23${to}'/>` +
+    `</linearGradient></defs>` +
+    `<rect width='800' height='800' fill='url(%23g)'/>` +
+    `</svg>`;
+  return `data:image/svg+xml;utf8,${svg}`;
+}
+
+/**
+ * Demo feed shown when a shop has not connected an Instagram account.
+ *
+ * Hoisted to module scope: this was previously rebuilt on EVERY request to the
+ * storefront endpoint, allocating ~120 lines of object literals per hit.
+ *
+ * All entries are IMAGE. The set used to include four VIDEO items sourced from
+ * third-party CDNs; there is no bundled video to replace them with, and a
+ * VIDEO entry whose media_url cannot play renders a broken player, so the
+ * placeholders are images only. Live feeds are unaffected — video from a
+ * connected Instagram account still plays normally.
+ */
+const DEFAULT_SHOPIFY_MEDIA = [
+  ["6366f1", "a855f7", "Our signature collection. Designed for effortless day-to-night styling. #shopify #newcollection #lifestyle", 342, 18],
+  ["f472b6", "fb923c", "Behind the scenes on our summer campaign. Discover the full collection in store. #campaign #summer", 812, 45],
+  ["34d399", "0ea5e9", "Minimalist craftsmanship for every occasion. Styled with our handcrafted accessories #collection #minimalist", 420, 24],
+  ["a78bfa", "6366f1", "Nature-inspired botanicals & a fresh organic drop. #outfitinspo #shopify", 1240, 89],
+  ["fbbf24", "f472b6", "Weekend essentials in crisp neutral tones. Breathable, relaxed, perfected #essentials #summercapsule", 518, 31],
+  ["64748b", "0f172a", "Monochrome moments. Tap to shop products featured in this photo #capsulewardrobe #styleinspo", 673, 40],
+  ["0ea5e9", "6366f1", "The cinematic story of our latest release. Swipe to explore the lookbook! #behindthescenes", 940, 67],
+  ["f87171", "fbbf24", "Curated collection for modern living. Handcrafted pieces available now online #statementjewelry #lifestyle", 380, 22],
+  ["2dd4bf", "34d399", "Clean lines and timeless materials. Tap to shop our flagship product #productdrop #shoponline", 685, 28],
+  ["c084fc", "f472b6", "Premium essentials for your daily routine. Crafted with precision and sustainable care. #casualchic", 490, 17],
+  ["fb923c", "f87171", "Product spotlight and a closer look at how it works. #productdetail #demo", 1120, 75],
+  ["818cf8", "2dd4bf", "Soft tailoring and everyday elegance. Designed to elevate your storefront seamlessly.", 560, 32],
+].map(([from, to, caption, like_count, comments_count], i) => {
+  const url = placeholderTile(from, to);
+  return {
+    id: `placeholder_${i + 1}`,
+    media_url: url,
+    thumbnail_url: url,
+    media_type: "IMAGE",
+    caption,
+    like_count,
+    comments_count,
+    permalink: "https://www.shopify.com",
+  };
+});
+
+/**
  * Shops with a background Instagram refresh already running in this process.
  *
  * Without this guard, the moment a busy shop's feed crossed
@@ -268,128 +334,6 @@ export const loader = async ({ request }) => {
       }
     }
     // ── 6. Minify payload and return response with Edge / CDN Cache Headers ──
-    const DEFAULT_SHOPIFY_MEDIA = [
-      {
-        id: "placeholder_1",
-        media_url: "https://picsum.photos/id/1027/800/800",
-        thumbnail_url: "https://picsum.photos/id/1027/800/800",
-        media_type: "IMAGE",
-        caption: "Our signature collection Designed for effortless day-to-night styling. #shopify #newcollection #lifestyle",
-        like_count: 342,
-        comments_count: 18,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_2",
-        media_url: "https://vjs.zencdn.net/v/oceans.mp4",
-        thumbnail_url: "https://vjs.zencdn.net/v/oceans.png",
-        media_type: "VIDEO",
-        caption: "Behind the scenes look at our summer campaign Discover the full collection in store. #reel #video #summer",
-        like_count: 812,
-        comments_count: 45,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_3",
-        media_url: "https://picsum.photos/id/1011/800/800",
-        thumbnail_url: "https://picsum.photos/id/1011/800/800",
-        media_type: "IMAGE",
-        caption: "Minimalist craftsmanship for every occasion. Styled with our handcrafted accessories #collection #minimalist",
-        like_count: 420,
-        comments_count: 24,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_4",
-        media_url: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-        thumbnail_url: "https://picsum.photos/id/152/800/800",
-        media_type: "VIDEO",
-        caption: "Nature-inspired botanicals & fresh organic drop Watch the details unfold! #reels #outfitinspo #shopify",
-        like_count: 1240,
-        comments_count: 89,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_5",
-        media_url: "https://picsum.photos/id/1015/800/800",
-        thumbnail_url: "https://picsum.photos/id/1015/800/800",
-        media_type: "IMAGE",
-        caption: "Weekend essentials in crisp neutral tones. Breathable, relaxed, perfected #essentials #summercapsule",
-        like_count: 518,
-        comments_count: 31,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_6",
-        media_url: "https://picsum.photos/id/1062/800/800",
-        thumbnail_url: "https://picsum.photos/id/1062/800/800",
-        media_type: "IMAGE",
-        caption: "Monochrome moments. Tap to shop products featured in this photo #capsulewardrobe #styleinspo",
-        like_count: 673,
-        comments_count: 40,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_7",
-        media_url: "https://media.w3.org/2010/05/sintel/trailer.mp4",
-        thumbnail_url: "https://media.w3.org/2010/05/sintel/poster.png",
-        media_type: "VIDEO",
-        caption: "Cinematic story of our latest release Swipe to explore the lookbook! #behindthescenes #production",
-        like_count: 940,
-        comments_count: 67,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_8",
-        media_url: "https://picsum.photos/id/1080/800/800",
-        thumbnail_url: "https://picsum.photos/id/1080/800/800",
-        media_type: "IMAGE",
-        caption: "Curated collection for modern living. Handcrafted pieces available now online #statementjewelry #lifestyle",
-        like_count: 380,
-        comments_count: 22,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_9",
-        media_url: "https://picsum.photos/id/1043/800/800",
-        thumbnail_url: "https://picsum.photos/id/1043/800/800",
-        media_type: "IMAGE",
-        caption: "Clean lines and timeless materials. Tap to shop our flagship product #productdrop #shoponline",
-        like_count: 685,
-        comments_count: 28,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_10",
-        media_url: "https://picsum.photos/id/1060/800/800",
-        thumbnail_url: "https://picsum.photos/id/1060/800/800",
-        media_type: "IMAGE",
-        caption: "Premium essentials for daily routine Crafted with precision and sustainable care. #casualchic #cozyvibes",
-        like_count: 490,
-        comments_count: 17,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_11",
-        media_url: "https://vjs.zencdn.net/v/oceans.mp4",
-        thumbnail_url: "https://vjs.zencdn.net/v/oceans.png",
-        media_type: "VIDEO",
-        caption: "Product spotlight & live demonstration Watch how it works! #productvideo #demo",
-        like_count: 1120,
-        comments_count: 75,
-        permalink: "https://shopify.com",
-      },
-      {
-        id: "placeholder_12",
-        media_url: "https://picsum.photos/id/1069/800/800",
-        thumbnail_url: "https://picsum.photos/id/1069/800/800",
-        media_type: "IMAGE",
-        caption: "Soft tailoring and everyday elegance Designed to elevate your storefront seamlessly.",
-        like_count: 560,
-        comments_count: 32,
-        permalink: "https://shopify.com",
-      },
-    ];
 
     const isAccountConnected = Boolean(config.instagramHandle || (instaData && (instaData.username || instaData.user)));
     const hasLiveData = instaData && (instaData.media?.data?.length || 0) > 0;
@@ -435,7 +379,7 @@ export const loader = async ({ request }) => {
     } : {
       id: "placeholder_shop",
       username: "shopify",
-      profile_picture_url: "https://picsum.photos/id/1027/800/800",
+      profile_picture_url: placeholderTile("6366f1", "a855f7"),
       biography: "Welcome to our store! Follow our official journey and shop our curated products.",
       followers_count: 1250,
       media_count: DEFAULT_SHOPIFY_MEDIA.length,
@@ -449,7 +393,21 @@ export const loader = async ({ request }) => {
       {
         status: 200,
         headers: {
-          "Cache-Control": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+          // `private`: this body carries one shop's configuration AND its
+          // plan entitlements (step 4 above). It must never be held in a
+          // shared cache where another shop could be served it.
+          //
+          // Was: "public, max-age=300, s-maxage=3600,
+          //       stale-while-revalidate=86400". The app-proxy signature in
+          //  the URL happens to keep cache keys distinct today, so this was
+          //  not actively leaking — but `public` + s-maxage is the wrong
+          //  declaration for per-tenant, entitlement-gated content, and an
+          //  hour of shared caching also meant a merchant's upgrade could
+          //  take that long to take effect.
+          //
+          // The browser-level max-age is kept: it is per-visitor, and the
+          // client additionally revalidates ~1s after first paint.
+          "Cache-Control": "private, max-age=300, stale-while-revalidate=86400",
         },
       }
     );

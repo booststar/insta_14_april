@@ -63,6 +63,24 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 // Renders plain text with any bare URLs turned into clickable links.
 // ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Local fallback image for <img>/<video poster> when real media fails to load.
+ *
+ * These fallbacks used to point at picsum.photos, which meant a failed
+ * Instagram image triggered a request to an unrelated third-party CDN — and
+ * showed nothing at all if that CDN was also unavailable. A data URI cannot
+ * fail.
+ */
+const FALLBACK_IMG =
+  "data:image/svg+xml;utf8," +
+  "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='800'>" +
+  "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+  "<stop offset='0' stop-color='%236366f1'/>" +
+  "<stop offset='1' stop-color='%23a855f7'/>" +
+  "</linearGradient></defs>" +
+  "<rect width='800' height='800' fill='url(%23g)'/>" +
+  "</svg>";
+
 const linkifyText = (text) => {
   const parts = String(text).split(/(https?:\/\/[^\s]+)/g);
   return parts.map((part, i) =>
@@ -2597,128 +2615,51 @@ export default function Index() {
   const [extraLoadCount, setExtraLoadCount] = useState(0);
   const [connectError, setConnectError] = useState(null);
 
-  const PLACEHOLDER_MEDIA = useMemo(() => [
-    {
-      id: "placeholder_1",
-      media_url: "https://picsum.photos/id/1027/800/800",
-      thumbnail_url: "https://picsum.photos/id/1027/800/800",
-      media_type: "IMAGE",
-      caption: "Our signature collection. Designed for effortless day-to-night styling. #shopify #newcollection #lifestyle",
-      like_count: 342,
-      comments_count: 18,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_2",
-      media_url: "https://vjs.zencdn.net/v/oceans.mp4",
-      thumbnail_url: "https://vjs.zencdn.net/v/oceans.png",
-      media_type: "VIDEO",
-      caption: "Behind the scenes look at our summer campaign. Discover the full collection in store. #reel #video #summer",
-      like_count: 812,
-      comments_count: 45,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_3",
-      media_url: "https://picsum.photos/id/1011/800/800",
-      thumbnail_url: "https://picsum.photos/id/1011/800/800",
-      media_type: "IMAGE",
-      caption: "Minimalist craftsmanship for every occasion. Styled with our handcrafted accessories. #collection #minimalist",
-      like_count: 420,
-      comments_count: 24,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_4",
-      media_url: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-      thumbnail_url: "https://picsum.photos/id/152/800/800",
-      media_type: "VIDEO",
-      caption: "Nature-inspired botanicals & fresh organic drop. Watch the details unfold! #reels #outfitinspo #shopify",
-      like_count: 1240,
-      comments_count: 89,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_5",
-      media_url: "https://picsum.photos/id/1015/800/800",
-      thumbnail_url: "https://picsum.photos/id/1015/800/800",
-      media_type: "IMAGE",
-      caption: "Weekend essentials in crisp neutral tones. Breathable, relaxed, perfected. #essentials #summercapsule",
-      like_count: 518,
-      comments_count: 31,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_6",
-      media_url: "https://picsum.photos/id/1062/800/800",
-      thumbnail_url: "https://picsum.photos/id/1062/800/800",
-      media_type: "IMAGE",
-      caption: "Monochrome moments. Tap to shop products featured in this photo. #capsulewardrobe #styleinspo",
-      like_count: 673,
-      comments_count: 40,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_7",
-      media_url: "https://media.w3.org/2010/05/sintel/trailer.mp4",
-      thumbnail_url: "https://media.w3.org/2010/05/sintel/poster.png",
-      media_type: "VIDEO",
-      caption: "Cinematic story of our latest release. Swipe to explore the lookbook! #behindthescenes #production",
-      like_count: 940,
-      comments_count: 67,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_8",
-      media_url: "https://picsum.photos/id/1080/800/800",
-      thumbnail_url: "https://picsum.photos/id/1080/800/800",
-      media_type: "IMAGE",
-      caption: "Curated collection for modern living. Handcrafted pieces available now online. #statementjewelry #lifestyle",
-      like_count: 380,
-      comments_count: 22,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_9",
-      media_url: "https://picsum.photos/id/1043/800/800",
-      thumbnail_url: "https://picsum.photos/id/1043/800/800",
-      media_type: "IMAGE",
-      caption: "Clean lines and timeless materials. Tap to shop our flagship product. #productdrop #shoponline",
-      like_count: 685,
-      comments_count: 28,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_10",
-      media_url: "https://picsum.photos/id/1060/800/800",
-      thumbnail_url: "https://picsum.photos/id/1060/800/800",
-      media_type: "IMAGE",
-      caption: "Premium essentials for daily routine. Crafted with precision and sustainable care. #casualchic #cozyvibes",
-      like_count: 490,
-      comments_count: 17,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_11",
-      media_url: "https://vjs.zencdn.net/v/oceans.mp4",
-      thumbnail_url: "https://vjs.zencdn.net/v/oceans.png",
-      media_type: "VIDEO",
-      caption: "Product spotlight & live demonstration. Watch how it works! #productvideo #demo",
-      like_count: 1120,
-      comments_count: 75,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_12",
-      media_url: "https://picsum.photos/id/1069/800/800",
-      thumbnail_url: "https://picsum.photos/id/1069/800/800",
-      media_type: "IMAGE",
-      caption: "Soft tailoring and everyday elegance. Designed to elevate your storefront seamlessly.",
-      like_count: 560,
-      comments_count: 32,
-      permalink: "https://shopify.com",
-    },
-  ], []);
+  // Admin preview placeholders. Mirrors DEFAULT_SHOPIFY_MEDIA in
+  // app/routes/api.data.jsx and SAMPLE_MEDIA in the storefront extension.
+  //
+  // Previously pointed at picsum.photos / vjs.zencdn.net /
+  // interactive-examples.mdn.mozilla.net; now self-contained SVG data URIs so
+  // the preview cannot break when a third-party demo CDN is unavailable.
+  // Images only — see the note in api.data.jsx about the former VIDEO entries.
+  const PLACEHOLDER_MEDIA = useMemo(() => {
+    const tile = (from, to) =>
+      "data:image/svg+xml;utf8," +
+      "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='800'>" +
+      "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+      `<stop offset='0' stop-color='%23${from}'/>` +
+      `<stop offset='1' stop-color='%23${to}'/>` +
+      "</linearGradient></defs>" +
+      "<rect width='800' height='800' fill='url(%23g)'/>" +
+      "</svg>";
+
+    return [
+      ["6366f1", "a855f7", "Our signature collection. Designed for effortless day-to-night styling. #shopify #newcollection #lifestyle", 342, 18],
+      ["f472b6", "fb923c", "Behind the scenes on our summer campaign. Discover the full collection in store. #campaign #summer", 812, 45],
+      ["34d399", "0ea5e9", "Minimalist craftsmanship for every occasion. Styled with our handcrafted accessories #collection #minimalist", 420, 24],
+      ["a78bfa", "6366f1", "Nature-inspired botanicals & a fresh organic drop. #outfitinspo #shopify", 1240, 89],
+      ["fbbf24", "f472b6", "Weekend essentials in crisp neutral tones. Breathable, relaxed, perfected #essentials #summercapsule", 518, 31],
+      ["64748b", "0f172a", "Monochrome moments. Tap to shop products featured in this photo #capsulewardrobe #styleinspo", 673, 40],
+      ["0ea5e9", "6366f1", "The cinematic story of our latest release. Swipe to explore the lookbook! #behindthescenes", 940, 67],
+      ["f87171", "fbbf24", "Curated collection for modern living. Handcrafted pieces available now online #statementjewelry #lifestyle", 380, 22],
+      ["2dd4bf", "34d399", "Clean lines and timeless materials. Tap to shop our flagship product #productdrop #shoponline", 685, 28],
+      ["c084fc", "f472b6", "Premium essentials for your daily routine. Crafted with precision and sustainable care. #casualchic", 490, 17],
+      ["fb923c", "f87171", "Product spotlight and a closer look at how it works. #productdetail #demo", 1120, 75],
+      ["818cf8", "2dd4bf", "Soft tailoring and everyday elegance. Designed to elevate your storefront seamlessly.", 560, 32],
+    ].map(([from, to, caption, like_count, comments_count], i) => {
+      const url = tile(from, to);
+      return {
+        id: `placeholder_${i + 1}`,
+        media_url: url,
+        thumbnail_url: url,
+        media_type: "IMAGE",
+        caption,
+        like_count,
+        comments_count,
+        permalink: "https://www.shopify.com",
+      };
+    });
+  }, []);
 
   const [config, setConfig] = useState(() => getMergedConfig(loaderData.config));
   const savedConfigRef = useRef(getMergedConfig(loaderData.config));
@@ -3636,7 +3577,7 @@ export default function Index() {
           config.postFeed.autoplay ? (
             <video
               src={item.media_url}
-              poster={item.thumbnail_url || "https://picsum.photos/id/1027/800/800"}
+              poster={item.thumbnail_url || FALLBACK_IMG}
               autoPlay
               muted
               loop
@@ -3661,7 +3602,7 @@ export default function Index() {
               src={item.thumbnail_url}
               onError={(e) => {
                 e.currentTarget.onerror = null;
-                e.currentTarget.src = "https://picsum.photos/id/1027/800/800";
+                e.currentTarget.src = FALLBACK_IMG;
               }}
               style={{ width: "100%", height: "100%", objectFit: "cover" }}
               alt="Shopify post"
@@ -3669,7 +3610,7 @@ export default function Index() {
           ) : item.media_url ? (
             <video
               src={item.media_url}
-              poster={item.thumbnail_url || "https://picsum.photos/id/1027/800/800"}
+              poster={item.thumbnail_url || FALLBACK_IMG}
               muted
               playsInline
               preload="metadata"
@@ -3684,7 +3625,7 @@ export default function Index() {
             src={item.media_url}
             onError={(e) => {
               e.currentTarget.onerror = null;
-              e.currentTarget.src = "https://picsum.photos/id/1027/800/800";
+              e.currentTarget.src = FALLBACK_IMG;
             }}
             style={{ width: "100%", height: "100%", objectFit: "cover" }}
             alt="Shopify post"
@@ -4093,12 +4034,12 @@ export default function Index() {
               />
             ) : (
               <img
-                src={item.media_url || item.thumbnail_url || "https://picsum.photos/id/1027/800/800"}
+                src={item.media_url || item.thumbnail_url || FALLBACK_IMG}
                 alt="Story"
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
                 onError={(e) => {
                   e.currentTarget.onerror = null;
-                  e.currentTarget.src = "https://picsum.photos/id/1027/800/800";
+                  e.currentTarget.src = FALLBACK_IMG;
                 }}
               />
             )}

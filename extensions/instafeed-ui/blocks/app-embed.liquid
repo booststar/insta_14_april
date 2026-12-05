@@ -1,32 +1,26 @@
+{% comment %}
+  AI Instafeed — Activation (app embed, target: body)
+
+  This block renders on EVERY page of the storefront, so it is deliberately
+  tiny. Its only job is to signal that the app is enabled.
+
+  It used to also:
+    • preload instafeed-front.css (1,851 lines) and defer instafeed-front.js
+      (2,021 lines) on every page, including pages with no feed on them, and
+    • inline the entire insta_data metafield into the HTML of every page.
+  All three are already emitted by blocks/feed-grid.liquid, which renders only
+  where a feed actually exists — so this was pure duplicated weight on every
+  other page. The renderer is driven entirely by the <instafeed-grid> /
+  <instafeed-story> custom elements, and does nothing when none are present.
+
+  Do NOT re-add asset or data tags here. If a new block renders a feed
+  element, have that block load the assets, the way feed-grid.liquid does.
+{% endcomment %}
+
 <div id="ai-instafeed-active-marker" data-ai-instafeed-active="true" style="display:none !important;" aria-hidden="true"></div>
 <script>
   window.__aiInstafeedActive = true;
 </script>
-
-{{ 'instafeed-front.css' | asset_url | stylesheet_tag: preload: true }}
-<style>
-  .shopify-block.shopify-app-block,
-  .shopify-app-block,
-  .shopify-block,
-  div[class*="shopify-app-block"],
-  div[class*="shopify-block"] {
-    width: 100% !important;
-    max-width: 100% !important;
-  }
-</style>
-
-{% assign config_meta = app.metafields.ai_instafeed.config.value | default: shop.metafields.ai_instafeed.config.value %}
-{% assign insta_meta = app.metafields.ai_instafeed.insta_data.value | default: shop.metafields.ai_instafeed.insta_data.value %}
-{% if config_meta != blank %}
-<script class="ai-instafeed-initial-data" type="application/json">
-  {
-    "config": {{ config_meta | json }},
-    "instaData": {% if insta_meta != blank %}{{ insta_meta | json }}{% else %}null{% endif %}
-  }
-</script>
-{% endif %}
-
-<script src="{{ 'instafeed-front.js' | asset_url }}" defer></script>
 
 {% schema %}
 {
