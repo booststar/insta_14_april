@@ -546,3 +546,108 @@ export function keyActivates(event) {
   event.preventDefault();
   event.currentTarget.click();
 }
+
+/* ── Setup checklist ───────────────────────────────────────────────────── */
+
+/**
+ * The circular step marker: a number while the step is outstanding, a tick
+ * once it is done, a padlock while it is still blocked by an earlier step.
+ *
+ * Three states, three colours, and nothing else — the colour is never the
+ * only signal, because the glyph changes too.
+ *
+ * @param {{ step: number, state: "done"|"locked"|"active" }} props
+ */
+export function StepMarker({ step, state }) {
+  const background =
+    state === "done" ? "#10b981" : state === "locked" ? "#9ca3af" : "#1a1a1a";
+  return (
+    <span
+      style={{
+        width: 22,
+        height: 22,
+        flexShrink: 0,
+        borderRadius: "50%",
+        background,
+        color: "#ffffff",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontWeight: 700,
+        fontSize: 11,
+        lineHeight: 1,
+      }}
+    >
+      {state === "done" ? (
+        <Icon name="check" size={13} />
+      ) : state === "locked" ? (
+        <Icon name="lock" size={12} />
+      ) : (
+        step
+      )}
+    </span>
+  );
+}
+
+/**
+ * One row of the setup checklist.
+ *
+ * The five steps used to be five bordered, rounded Boxes stacked with a gap,
+ * each repeating its own marker/title/status/actions markup. That made the
+ * card read as five cards inside a card, and every step restated the layout,
+ * so they had already drifted apart in padding and button variants. As
+ * hairline-separated rows the remaining work reads top-to-bottom in one
+ * column, which is the point of the row idiom.
+ *
+ * `status` is the step's own summary — the connected handle, the layout name,
+ * how many posts are tagged. It belongs on the row, not in a tooltip.
+ *
+ * @param {object}  props
+ * @param {boolean} [props.first]  omit the top border on the first row
+ * @param {number}  props.step
+ * @param {"done"|"locked"|"active"} props.state
+ * @param {string}  props.title
+ * @param {any}     [props.status]   short status text, shown beside the title
+ * @param {any}     [props.actions]  right-aligned controls
+ * @param {any}     [props.children] extra content below the row, e.g. an error
+ */
+export function StepRow({ first = false, step, state, title, status, actions, children }) {
+  return (
+    <div style={{ borderTop: first ? "none" : "1px solid #e3e3e3" }}>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 16,
+          padding: "13px 20px",
+          flexWrap: "wrap",
+          // A done step recedes; an outstanding one keeps a white surface.
+          background: state === "done" ? "#fcfcfd" : "#ffffff",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+          <StepMarker step={step} state={state} />
+          <span
+            style={{
+              fontSize: 14,
+              fontWeight: 600,
+              color: state === "locked" ? "#6b7280" : "#1a1a1a",
+            }}
+          >
+            {title}
+          </span>
+          {status ? (
+            <span style={{ fontSize: 13, color: "#6b7280" }}>{status}</span>
+          ) : null}
+        </div>
+        {actions ? (
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {actions}
+          </div>
+        ) : null}
+      </div>
+      {children ? <div style={{ padding: "0 20px 13px" }}>{children}</div> : null}
+    </div>
+  );
+}

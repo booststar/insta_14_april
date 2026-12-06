@@ -42,7 +42,6 @@ import {
 } from "@shopify/polaris";
 import {
   XIcon,
-  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronDownIcon,
@@ -54,7 +53,6 @@ import {
   MobileIcon,
   ViewIcon,
   ExternalIcon,
-  PlusIcon,
   CheckCircleIcon,
   EditIcon,
   LockIcon,
@@ -67,6 +65,7 @@ import {
   CapabilityGrid,
   Icon as LineIcon,
   Pill,
+  StepRow,
   cardStyle,
   primaryButtonStyle,
   secondaryButtonStyle,
@@ -3911,347 +3910,249 @@ export default function Index() {
                 </button>
               }
             >
-              <div style={{ padding: "0 20px 16px", borderTop: "1px solid #e3e3e3", paddingTop: 16 }}>
-              <BlockStack gap="250">
-                <div style={{ marginBottom: "10px" }}>
-                  <ProgressBar
-                    progress={(onboardingCompletedCount / 5) * 100}
-                    tone={allTasksDone ? "success" : "highlight"}
-                    size="small"
-                  />
-                </div>
-
-                {/* Step 1: Connect Instagram Account */}
-                <Box
-                  padding="200"
-                  background={onboardingStep1Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep1Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: onboardingStep1Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {onboardingStep1Done ? <Icon source={CheckIcon} tone="inherit" /> : "1"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        1. Connect Instagram
-                      </Text>
-                      {onboardingStep1Done && (
-                        <Text variant="bodySm" tone="subdued">
-                          {`@${instaData?.username || config.instagramHandle}`}
-                        </Text>
-                      )}
-                    </InlineStack>
-
-                    {onboardingStep1Done ? (
-                      <InlineStack gap="150" blockAlign="center">
-                        <Button
-                          size="slim"
-                          loading={isSyncing}
-                          onClick={() => {
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle || instaData?.username || "");
-                            fetcher.submit(fd, { method: "post" });
-                          }}
-                        >
-                          Sync Feed
-                        </Button>
-                        <Button size="slim" tone="critical" variant="plain" onClick={() => setIsDisconnectConfirmOpen(true)}>
-                          Disconnect
-                        </Button>
-                      </InlineStack>
-                    ) : (
-                      // This div is not a control: it catches Enter bubbling up
-                      // from the handle TextField so the field submits, because
-                      // Polaris TextField exposes no onKeyDown prop. The real
-                      // interactive element is the input inside, which already
-                      // has its own label and keyboard behaviour.
-                      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-                      <div
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
-                            e.preventDefault();
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }
-                        }}
-                      >
-                        <InlineStack gap="150" wrap={false} blockAlign="center">
-                          <div style={{ width: "240px" }}>
-                            <TextField
-                              label="Instagram handle"
-                              labelHidden
-                              prefix="@"
-                              placeholder="username"
-                              value={config.instagramHandle}
-                              autoComplete="off"
-                              clearButton
-                              onClearButtonClick={() => setConfig((prev) => ({ ...prev, instagramHandle: "" }))}
-                              onChange={(val) => {
-                                let v = val;
-                                if (v.includes("instagram.com/")) {
-                                  const parts = v.split("instagram.com/")[1].split(/[/?#]/).filter(Boolean);
-                                  if (parts.length > 0) v = parts[0];
-                                }
-                                v = v.replace("@", "").split("?")[0].trim();
-                                setConfig((prev) => ({ ...prev, instagramHandle: v }));
-                                setConnectError(null);
-                              }}
-                            />
-                          </div>
-                          <Button
-                            variant="primary"
-                            size="slim"
-                            loading={isSyncing}
-                            disabled={!config.instagramHandle.trim()}
-                            onClick={() => {
-                              const fd = new FormData();
-                              fd.append("handle", config.instagramHandle);
-                              fetcher.submit(fd, { method: "post" });
-                            }}
-                          >
-                            Connect
-                          </Button>
-                        </InlineStack>
-                      </div>
-                    )}
-                  </InlineStack>
-                  {connectError && (
-                    <Box paddingBlockStart="150">
-                      <Banner tone="critical">
-                        <Text variant="bodySm">{linkifyText(connectError)}</Text>
-                      </Banner>
-                    </Box>
-                  )}
-                </Box>
-
-                {/* Step 2: Choose Design & Layout */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep2Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep2Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep2Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep2Done ? <Icon source={CheckIcon} tone="inherit" /> : "2"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        2. Feed Layout
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {config.layoutType || "Grid"}
-                      </Text>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      disabled={!isConnected}
-                      icon={!isConnected ? LockIcon : undefined}
-                      variant={!isConnected ? "secondary" : !onboardingStep2Done ? "primary" : "secondary"}
-                      onClick={() => {
-                        if (!isConnected) return;
-                        markDesignInteracted();
-                        setIsEditingDesign(true);
-                        setTimeout(() => {
-                          const el = document.getElementById("unified-configurator-card") || document.getElementById("feed-preview-container");
-                          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-                        }, 100);
-                      }}
-                    >
-                      Customize Feed
-                    </Button>
-                  </InlineStack>
-                </Box>
-
-                {/* Step 3: Tag Products */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep3Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep3Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep3Done ? "#10b981" : "#8c9196",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep3Done ? <Icon source={CheckIcon} tone="inherit" /> : "3"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        3. Product Tagging
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {`${taggingStats.taggedPosts}/${taggingStats.totalPosts} tagged`}
-                      </Text>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      disabled={!isConnected}
-                      icon={!isConnected ? LockIcon : undefined}
-                      onClick={() => navigate("/app/tagging")}
-                    >
-                      Tag Products
-                    </Button>
-                  </InlineStack>
-                </Box>
-
-                {/* Step 4: Add Feed Block */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep4Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep4Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep4Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep4Done ? <Icon source={CheckIcon} tone="inherit" /> : "4"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        4. Feed Block
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {dynamicSectionActive ? (blockLocations.length > 0 ? blockLocations.join(", ") : "Active") : "Not added"}
-                      </Text>
-                    </InlineStack>
-
-                    <InlineStack gap="150" blockAlign="center">
-                      <Button
-                        variant={!isConnected ? "secondary" : !onboardingStep4Done ? "primary" : "secondary"}
-                        size="slim"
-                        disabled={!isConnected}
-                        icon={!isConnected ? LockIcon : PlusIcon}
-                        onClick={() => window.open(themeAddSectionUrl, "_blank")}
-                      >
-                        {dynamicSectionActive ? "Edit in Theme" : "Add to Theme"}
-                      </Button>
-                      <Button
-                        size="slim"
-                        disabled={!isConnected}
-                        loading={isVerifyingEmbed}
-                        onClick={() => handleVerifyEmbed(false)}
-                      >
-                        Verify
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </Box>
-
-                {/* Step 5: Enable App Embed */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep5Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep5Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep5Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep5Done ? <Icon source={CheckIcon} tone="inherit" /> : "5"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        5. App Embed
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {onboardingStep5Done ? "Active" : "Disabled"}
-                      </Text>
-                    </InlineStack>
-
-                    <InlineStack gap="150" blockAlign="center">
-                      <Button
-                        variant={!isConnected ? "secondary" : onboardingStep4Done && !onboardingStep5Done ? "primary" : "secondary"}
-                        size="slim"
-                        disabled={!isConnected}
-                        icon={!isConnected ? LockIcon : ExternalIcon}
-                        onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
-                      >
-                        Enable Embed
-                      </Button>
-                      <Button
-                        size="slim"
-                        disabled={!isConnected}
-                        loading={isVerifyingEmbed}
-                        onClick={() => handleVerifyEmbed(false)}
-                      >
-                        Verify
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </Box>
-              </BlockStack>
+              {/* A slim bar above the rows: the pill already gives the count,
+                  this gives the shape of it at a glance. */}
+              <div style={{ padding: "0 20px 14px" }}>
+                <ProgressBar
+                  progress={(onboardingCompletedCount / 5) * 100}
+                  tone={allTasksDone ? "success" : "highlight"}
+                  size="small"
+                />
               </div>
+
+              {/* Steps 2-5 are blocked until Instagram is connected, so they
+                  show a padlock rather than a number: the marker says why the
+                  button next to it is disabled. */}
+              <StepRow
+                first
+                step={1}
+                state={onboardingStep1Done ? "done" : "active"}
+                title="Connect Instagram"
+                status={onboardingStep1Done ? `@${instaData?.username || config.instagramHandle}` : null}
+                actions={
+                  onboardingStep1Done ? (
+                    <>
+                      <button
+                        type="button"
+                        style={{ ...secondaryButtonStyle, opacity: isSyncing ? 0.7 : 1 }}
+                        disabled={isSyncing}
+                        onClick={() => {
+                          const fd = new FormData();
+                          fd.append("handle", config.instagramHandle || instaData?.username || "");
+                          fetcher.submit(fd, { method: "post" });
+                        }}
+                      >
+                        <LineIcon name="refresh" size={14} />
+                        {isSyncing ? "Syncing…" : "Sync feed"}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...linkButtonStyle, color: "#b91c1c" }}
+                        onClick={() => setIsDisconnectConfirmOpen(true)}
+                      >
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    // This div is not a control: it catches Enter bubbling up
+                    // from the handle TextField so the field submits, because
+                    // Polaris TextField exposes no onKeyDown prop. The real
+                    // interactive element is the input inside, which already
+                    // has its own label and keyboard behaviour.
+                    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+                    <div
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
+                          e.preventDefault();
+                          const fd = new FormData();
+                          fd.append("handle", config.instagramHandle);
+                          fetcher.submit(fd, { method: "post" });
+                        }
+                      }}
+                      style={{ display: "flex", gap: 8, alignItems: "center" }}
+                    >
+                      <div style={{ width: "220px" }}>
+                        <TextField
+                          label="Instagram handle"
+                          labelHidden
+                          prefix="@"
+                          placeholder="username"
+                          value={config.instagramHandle}
+                          autoComplete="off"
+                          clearButton
+                          onClearButtonClick={() => setConfig((prev) => ({ ...prev, instagramHandle: "" }))}
+                          onChange={(val) => {
+                            let v = val;
+                            if (v.includes("instagram.com/")) {
+                              const parts = v.split("instagram.com/")[1].split(/[/?#]/).filter(Boolean);
+                              if (parts.length > 0) v = parts[0];
+                            }
+                            v = v.replace("@", "").split("?")[0].trim();
+                            setConfig((prev) => ({ ...prev, instagramHandle: v }));
+                            setConnectError(null);
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        style={{
+                          ...primaryButtonStyle,
+                          opacity: !config.instagramHandle.trim() || isSyncing ? 0.5 : 1,
+                          cursor: !config.instagramHandle.trim() || isSyncing ? "not-allowed" : "pointer",
+                        }}
+                        disabled={!config.instagramHandle.trim() || isSyncing}
+                        onClick={() => {
+                          const fd = new FormData();
+                          fd.append("handle", config.instagramHandle);
+                          fetcher.submit(fd, { method: "post" });
+                        }}
+                      >
+                        {isSyncing ? "Connecting…" : "Connect"}
+                      </button>
+                    </div>
+                  )
+                }
+              >
+                {connectError ? (
+                  <Banner tone="critical">
+                    <Text variant="bodySm">{linkifyText(connectError)}</Text>
+                  </Banner>
+                ) : null}
+              </StepRow>
+
+              <StepRow
+                step={2}
+                state={!isConnected ? "locked" : onboardingStep2Done ? "done" : "active"}
+                title="Feed layout"
+                status={isConnected ? config.layoutType || "Grid" : null}
+                actions={
+                  <button
+                    type="button"
+                    style={{
+                      ...(!onboardingStep2Done && isConnected ? primaryButtonStyle : secondaryButtonStyle),
+                      opacity: isConnected ? 1 : 0.5,
+                      cursor: isConnected ? "pointer" : "not-allowed",
+                    }}
+                    disabled={!isConnected}
+                    onClick={() => {
+                      if (!isConnected) return;
+                      markDesignInteracted();
+                      setIsEditingDesign(true);
+                      setTimeout(() => {
+                        const el =
+                          document.getElementById("unified-configurator-card") ||
+                          document.getElementById("feed-preview-container");
+                        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }, 100);
+                    }}
+                  >
+                    <LineIcon name="palette" size={14} />
+                    Customize feed
+                  </button>
+                }
+              />
+
+              <StepRow
+                step={3}
+                state={!isConnected ? "locked" : onboardingStep3Done ? "done" : "active"}
+                title="Product tagging"
+                status={isConnected ? `${taggingStats.taggedPosts}/${taggingStats.totalPosts} tagged` : null}
+                actions={
+                  <button
+                    type="button"
+                    style={{
+                      ...secondaryButtonStyle,
+                      opacity: isConnected ? 1 : 0.5,
+                      cursor: isConnected ? "pointer" : "not-allowed",
+                    }}
+                    disabled={!isConnected}
+                    onClick={() => navigate("/app/tagging")}
+                  >
+                    <LineIcon name="tag" size={14} />
+                    Tag products
+                  </button>
+                }
+              />
+
+              <StepRow
+                step={4}
+                state={!isConnected ? "locked" : onboardingStep4Done ? "done" : "active"}
+                title="Feed block"
+                status={
+                  dynamicSectionActive
+                    ? blockLocations.length > 0
+                      ? blockLocations.join(", ")
+                      : "Active"
+                    : "Not added"
+                }
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      style={{
+                        ...(!onboardingStep4Done && isConnected ? primaryButtonStyle : secondaryButtonStyle),
+                        opacity: isConnected ? 1 : 0.5,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected}
+                      onClick={() => window.open(themeAddSectionUrl, "_blank")}
+                    >
+                      {dynamicSectionActive ? "Edit in theme" : "Add to theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        ...secondaryButtonStyle,
+                        opacity: !isConnected || isVerifyingEmbed ? 0.6 : 1,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected || isVerifyingEmbed}
+                      onClick={() => handleVerifyEmbed(false)}
+                    >
+                      {isVerifyingEmbed ? "Checking…" : "Verify"}
+                    </button>
+                  </>
+                }
+              />
+
+              <StepRow
+                step={5}
+                state={!isConnected ? "locked" : onboardingStep5Done ? "done" : "active"}
+                title="App embed"
+                status={onboardingStep5Done ? "Active" : "Disabled"}
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      style={{
+                        ...(isConnected && onboardingStep4Done && !onboardingStep5Done
+                          ? primaryButtonStyle
+                          : secondaryButtonStyle),
+                        opacity: isConnected ? 1 : 0.5,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected}
+                      onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
+                    >
+                      Enable embed
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        ...secondaryButtonStyle,
+                        opacity: !isConnected || isVerifyingEmbed ? 0.6 : 1,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected || isVerifyingEmbed}
+                      onClick={() => handleVerifyEmbed(false)}
+                    >
+                      {isVerifyingEmbed ? "Checking…" : "Verify"}
+                    </button>
+                  </>
+                }
+              />
             </DashCard>
           </div>
         )}
