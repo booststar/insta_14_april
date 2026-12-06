@@ -79,6 +79,7 @@ import {
   secondaryButtonStyle,
   linkButtonStyle,
 } from "../components/dashboardUI.jsx";
+import { UnsavedChangesDialog } from "../components/UnsavedChangesDialog.jsx";
 
 /**
  * The capability grid shown on the dashboard. Static copy, so it lives at
@@ -949,29 +950,6 @@ function TemplateMockupThumbnail({ template }) {
         )}
       </svg>
     </div>
-  );
-}
-
-function TemplateCard({ template, onApply, onPreview }) {
-  return (
-    <Card padding="300">
-      <BlockStack gap="200">
-        <TemplateMockupThumbnail template={template} />
-        <div style={{ minHeight: "36px" }}>
-          <Text variant="bodySm" fontWeight="bold" as="h4">
-            {template.name}
-          </Text>
-        </div>
-        <InlineStack align="space-between" blockAlign="center">
-          <Button size="slim" onClick={() => onApply(template)}>
-            Try it now
-          </Button>
-          <Button size="slim" variant="plain" onClick={() => onPreview(template)}>
-            Preview
-          </Button>
-        </InlineStack>
-      </BlockStack>
-    </Card>
   );
 }
 
@@ -1950,10 +1928,8 @@ export default function Index() {
   const [isHideMode, setIsHideMode] = useState(false);
   const [isTagMode, setIsTagMode] = useState(false);
   const [suggestedTags, setSuggestedTags] = useState({});
-  const [isTemplatesModalOpen, setIsTemplatesModalOpen] = useState(false);
   const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
   const [previewingTemplate, setPreviewingTemplate] = useState(null);
-  const [templateFilter, setTemplateFilter] = useState("all");
   const [isTemplatesExpanded, setIsTemplatesExpanded] = useState(true);
   const [isApplyingTemplate, setIsApplyingTemplate] = useState(false);
   const [applyingTemplateName, setApplyingTemplateName] = useState("");
@@ -2005,7 +1981,6 @@ export default function Index() {
       }));
       shopify?.toast?.show(`Applied "${template.name}" template!`);
       markDesignInteracted();
-      setIsTemplatesModalOpen(false);
       setPreviewingTemplate(null);
 
       setTimeout(() => {
@@ -5080,84 +5055,6 @@ export default function Index() {
         })()}
 
 
-        {/* ── Templates Library Modal ── */}
-        <Modal
-          open={isTemplatesModalOpen}
-          onClose={() => setIsTemplatesModalOpen(false)}
-          title="Instagram Feed Design Templates"
-          size="large"
-          primaryAction={{
-            content: "Close",
-            onAction: () => setIsTemplatesModalOpen(false),
-          }}
-        >
-          <Modal.Section>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center" wrap>
-                <Text variant="bodyMd" tone="subdued">
-                  Select any pre-designed template to immediately apply it to your feed. You can fine-tune all settings anytime.
-                </Text>
-                <ButtonGroup variant="segmented">
-                  <Button
-                    pressed={templateFilter === "all"}
-                    onClick={() => setTemplateFilter("all")}
-                  >
-                    All ({FEED_TEMPLATES.length})
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "grid"}
-                    onClick={() => setTemplateFilter("grid")}
-                  >
-                    Grids
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "carousel"}
-                    onClick={() => setTemplateFilter("carousel")}
-                  >
-                    Sliders
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "highlight"}
-                    onClick={() => setTemplateFilter("highlight")}
-                  >
-                    Highlight
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "reels"}
-                    onClick={() => setTemplateFilter("reels")}
-                  >
-                    Reels & Marquee
-                  </Button>
-                </ButtonGroup>
-              </InlineStack>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(215px, 1fr))",
-                  gap: "14px",
-                }}
-              >
-                {FEED_TEMPLATES.filter((t) => {
-                  if (templateFilter === "all") return true;
-                  if (templateFilter === "highlight") return t.type === "highlight";
-                  if (templateFilter === "carousel") return t.type === "carousel";
-                  if (templateFilter === "grid") return t.type === "grid";
-                  if (templateFilter === "reels") return t.type === "reels" || t.type === "marquee";
-                  return true;
-                }).map((tpl) => (
-                  <TemplateCard
-                    key={tpl.id}
-                    template={tpl}
-                    onApply={handleApplyTemplate}
-                    onPreview={handlePreviewTemplate}
-                  />
-                ))}
-              </div>
-            </BlockStack>
-          </Modal.Section>
-        </Modal>
-
         {/* ── Disconnect Confirmation Modal ── */}
         <Modal
           open={isDisconnectConfirmOpen}
@@ -5411,67 +5308,32 @@ export default function Index() {
           </button>
         </ui-save-bar>
 
-        {/* Navigation Blocker Leave Confirmation Modal */}
-        <Modal
+        {/* Unsaved-changes confirmations — see app/components/UnsavedChangesDialog.jsx */}
+        <UnsavedChangesDialog
           open={blocker.state === "blocked"}
-          onClose={handleCancelLeave}
           title="Unsaved changes"
-          primaryAction={{
-            content: "Save changes",
-            loading: isSaving,
-            onAction: handleSaveAndProceed,
-          }}
-          secondaryActions={[
-            {
-              content: "Discard changes",
-              destructive: true,
-              disabled: isSaving,
-              onAction: handleDiscardAndProceed,
-            },
-            {
-              content: "Stay on page",
-              disabled: isSaving,
-              onAction: handleCancelLeave,
-            },
-          ]}
-        >
-          <Modal.Section>
-            <Text as="p">
-              You have unsaved changes in your feed configuration. If you leave this page, your changes will be lost. Would you like to save your changes or discard them before leaving?
-            </Text>
-          </Modal.Section>
-        </Modal>
+          body="You have unsaved changes in your feed configuration. If you leave this page, your changes will be lost. Would you like to save your changes or discard them before leaving?"
+          saveLabel="Save changes"
+          discardLabel="Discard changes"
+          cancelLabel="Stay on page"
+          onSave={handleSaveAndProceed}
+          onDiscard={handleDiscardAndProceed}
+          onCancel={handleCancelLeave}
+          loading={isSaving}
+        />
 
-        {/* Close Editor Confirmation Modal */}
-        <Modal
+        <UnsavedChangesDialog
           open={isCloseEditorModalOpen}
-          onClose={() => setIsCloseEditorModalOpen(false)}
           title="Unsaved changes in editor"
-          primaryAction={{
-            content: "Save and close",
-            loading: isSaving,
-            onAction: handleSaveAndCloseEditor,
-          }}
-          secondaryActions={[
-            {
-              content: "Discard and close",
-              destructive: true,
-              disabled: isSaving,
-              onAction: handleDiscardAndCloseEditor,
-            },
-            {
-              content: "Keep editing",
-              disabled: isSaving,
-              onAction: () => setIsCloseEditorModalOpen(false),
-            },
-          ]}
-        >
-          <Modal.Section>
-            <Text as="p">
-              You have unsaved changes in your feed customizer. Would you like to save your changes or discard them before closing the editor?
-            </Text>
-          </Modal.Section>
-        </Modal>
+          body="You have unsaved changes in your feed customizer. Would you like to save your changes or discard them before closing the editor?"
+          saveLabel="Save and close"
+          discardLabel="Discard and close"
+          cancelLabel="Keep editing"
+          onSave={handleSaveAndCloseEditor}
+          onDiscard={handleDiscardAndCloseEditor}
+          onCancel={() => setIsCloseEditorModalOpen(false)}
+          loading={isSaving}
+        />
       </BlockStack>
       </div>
     </Page>
