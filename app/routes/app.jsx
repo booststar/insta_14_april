@@ -78,11 +78,14 @@ export default function App() {
     <AppProvider embedded apiKey={apiKey}>
       <PolarisAppProvider i18n={enTranslations} linkComponent={CustomLink}>
         <NavMenu>
+          {/* Four items on purpose. Plans and Guide & Setup are not places a
+              merchant works — they are read once and left, so they live as rows
+              in the dashboard's Explore card instead of as peers of the editor.
+              Contact Support stays: it is the one thing a merchant hunts for
+              when something is wrong, and it should never be a scroll away. */}
           <Link to="/app" rel="home">Home</Link>
           <Link to="/app/tagging">Product Tagging</Link>
           <Link to="/app/analytics">Analytics</Link>
-          <Link to="/app/plans">Plans</Link>
-          <Link to="/app/guide">Guide & Setup</Link>
           <Link to="/app/support">Contact Support</Link>
           {isAppAdmin && <Link to="/app/emails">Email Tracker</Link>}
         </NavMenu>

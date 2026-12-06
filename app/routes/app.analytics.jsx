@@ -216,6 +216,15 @@ export default function AnalyticsPage() {
     return { views, clicks, ctr };
   }, [filteredData]);
 
+  // Did this period record anything at all?
+  //
+  // A bare "0" under the label "Total feed impressions rendered" cannot be
+  // read: it looks identical whether no row was ever written (the feed is not
+  // live, or nobody has loaded a page with it yet) and whether rows exist and
+  // genuinely total zero. filteredData already tells them apart, so say which
+  // rather than make the merchant guess.
+  const hasRecordedData = filteredData.length > 0;
+
   // Format table rows
   const tableRows = useMemo(() => {
     return filteredData.map((item) => {
@@ -323,10 +332,12 @@ export default function AnalyticsPage() {
                 <Icon source={ViewIcon} tone="subdued" />
               </InlineStack>
               <Text variant="headingXl" as="p" fontWeight="bold">
-                {totals.views.toLocaleString()}
+                {hasRecordedData ? totals.views.toLocaleString() : "—"}
               </Text>
               <Text variant="bodyXs" tone="subdued">
-                Total feed impressions rendered
+                {hasRecordedData
+                  ? "Total feed impressions rendered"
+                  : "Nothing recorded in this period yet"}
               </Text>
             </BlockStack>
           </Card>
@@ -339,14 +350,16 @@ export default function AnalyticsPage() {
                   Product Clicks
                 </Text>
                 <Badge tone={Number(totals.ctr) > 0 ? "success" : "subdued"}>
-                  {totals.ctr}% CTR
+                  {hasRecordedData ? `${totals.ctr}% CTR` : "No CTR yet"}
                 </Badge>
               </InlineStack>
               <Text variant="headingXl" as="p" fontWeight="bold">
-                {totals.clicks.toLocaleString()}
+                {hasRecordedData ? totals.clicks.toLocaleString() : "—"}
               </Text>
               <Text variant="bodyXs" tone="subdued">
-                Shoppable tag & product taps
+                {hasRecordedData
+                  ? "Shoppable tag and product taps"
+                  : "Nothing recorded in this period yet"}
               </Text>
             </BlockStack>
           </Card>

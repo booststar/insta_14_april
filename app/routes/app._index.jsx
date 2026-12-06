@@ -2399,6 +2399,14 @@ export default function Index() {
     return PLACEHOLDER_MEDIA;
   }, [instaData, PLACEHOLDER_MEDIA]);
 
+  // Whether the preview is rendering PLACEHOLDER_MEDIA rather than the
+  // merchant's own posts. This has to be visible in the UI: the placeholders
+  // carry invented captions AND invented like/comment counts, so under a
+  // heading that reads "Live Storefront Preview" they are indistinguishable
+  // from real account data. Showing fabricated engagement numbers as if they
+  // were the merchant's is not a preview, it is a false claim.
+  const isShowingSampleMedia = !(instaData?.media?.data?.length > 0);
+
   // ── Smart Media Separation & Fallback Logic ──
   // Threshold rule: If less posts are there (< 6), only show feed, no need to display story section
   const totalPostsCount = baseMedia.length;
@@ -4377,6 +4385,11 @@ export default function Index() {
                           <Text variant="headingSm" as="h3" fontWeight="bold">
                             Live Storefront Preview
                           </Text>
+                          {isShowingSampleMedia && (
+                            <Pill tone="warning" icon="alert">
+                              Sample posts, not your account
+                            </Pill>
+                          )}
                           {hasUnsavedChanges ? (
                             <Pill tone="warning">Unsaved changes</Pill>
                           ) : isEditingDesign ? (
@@ -4467,9 +4480,15 @@ export default function Index() {
               first
               title="Analytics"
               description={
-                isConnected
-                  ? `Last 30 days: ${(loaderData.analyticsSummary?.views || 0).toLocaleString()} views · ${(loaderData.analyticsSummary?.clicks || 0).toLocaleString()} product clicks · ${loaderData.analyticsSummary?.ctr || "0.0"}% CTR`
-                  : "Storefront views, product clicks and CTR, once your feed is live."
+                // Three distinct states, because "0 views · 0.0% CTR" reads the
+                // same whether nothing was ever recorded or the feed genuinely
+                // had no visitors. recentDaysCount is the number of metric rows
+                // in the window, so zero means nothing has been written yet.
+                !isConnected
+                  ? "Storefront views, product clicks and CTR, once your feed is live."
+                  : (loaderData.analyticsSummary?.recentDaysCount || 0) === 0
+                    ? "No storefront activity recorded yet. Numbers appear once visitors load a page with your feed."
+                    : `Last 30 days: ${(loaderData.analyticsSummary?.views || 0).toLocaleString()} views · ${(loaderData.analyticsSummary?.clicks || 0).toLocaleString()} product clicks · ${loaderData.analyticsSummary?.ctr || "0.0"}% CTR`
               }
               action={
                 <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/analytics")}>
@@ -4504,6 +4523,15 @@ export default function Index() {
               description="Compare Starter and Pro, and manage your subscription."
               action={
                 <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/plans")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Contact support"
+              description="Email us about setup, layouts or anything that is not working. Also in the app nav."
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/support")}>
                   Open
                 </button>
               }
@@ -5304,21 +5332,6 @@ export default function Index() {
             <Text variant="bodyXs" tone="subdued">
               Terms of Service
             </Text>
-            {/* Hidden company access link disguised as bullet */}
-            <a
-              href="/app/emails"
-              style={{
-                color: "#8c9196",
-                textDecoration: "none",
-                cursor: "default",
-                userSelect: "none",
-                padding: "0 2px",
-                fontSize: "12px",
-              }}
-              title=""
-            >
-              •
-            </a>
             <Text variant="bodyXs" tone="subdued">
               Privacy Policy
             </Text>
