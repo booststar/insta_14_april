@@ -34,3 +34,4 @@ build_log*.txt
 /scratch
 /scratch.js
 test-fb-token.js
+dev.log

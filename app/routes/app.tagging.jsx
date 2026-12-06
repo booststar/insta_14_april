@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
-import { useLoaderData, useFetcher, useBlocker } from "react-router";
+import { useLoaderData, useFetcher, useBlocker, useSearchParams } from "react-router";
 import { authenticate } from "../shopify.server";
 import { fetchShopConfig, fetchShopInstaData } from "../instagramApi.server";
 import { withRateLimit, trackApiResponse } from "../rateLimiter.server";
@@ -184,6 +184,33 @@ export default function ProductTaggingPage() {
   const mediaList = useMemo(() => {
     return instaData?.media?.data || [];
   }, [instaData]);
+
+
+  // ── Deep link: /app/tagging?post=<id> opens that post's tagging modal ──
+  // The home page used to carry its own, smaller copy of this modal. It now
+  // links here instead, so there is one tagging implementation. The post id
+  // is matched against both `id` and `media_url`, mirroring how pins are
+  // keyed throughout the app.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedPostId = searchParams.get("post");
+
+  useEffect(() => {
+    if (!requestedPostId || mediaList.length === 0) return;
+    const match = mediaList.find(
+      (item) => item.id === requestedPostId || item.media_url === requestedPostId
+    );
+    if (match) setSelectedPost(match);
+    // Drop the param either way, so a reload or a manual close does not
+    // re-open the modal, and an unknown id does not stick in the URL.
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("post");
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
+  }, [requestedPostId, mediaList, setSearchParams]);
 
   // Compute Smart Product Caption Match Suggestions
   const smartMatches = useMemo(() => {

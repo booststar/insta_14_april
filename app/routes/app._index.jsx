@@ -1066,7 +1066,6 @@ function UnifiedConfigurator({
   handleSaveConfig,
   isSaving,
   hasUnsavedChanges,
-  setIsSetupModalOpen,
   onCloseEditor,
 }) {
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -1661,7 +1660,7 @@ function UnifiedConfigurator({
                           onClick={() => {
                             if (!isConnected) {
                               shopify?.toast?.show("Please connect your Instagram account first to tag products", { isError: true });
-                              if (setIsSetupModalOpen) setIsSetupModalOpen(true);
+                              navigate("/app/guide");
                               return;
                             }
                             setIsTagMode(!isTagMode);
@@ -1682,7 +1681,7 @@ function UnifiedConfigurator({
                           onClick={() => {
                             if (!isConnected) {
                               shopify?.toast?.show("Please connect your Instagram account first to hide posts", { isError: true });
-                              if (setIsSetupModalOpen) setIsSetupModalOpen(true);
+                              navigate("/app/guide");
                               return;
                             }
                             setIsHideMode(!isHideMode);
@@ -1951,12 +1950,8 @@ export default function Index() {
   }, []);
   const [isHideMode, setIsHideMode] = useState(false);
   const [isTagMode, setIsTagMode] = useState(false);
-  const [taggingPost, setTaggingPost] = useState(null);
-  const [taggingPins, setTaggingPins] = useState([]);
   const [suggestedTags, setSuggestedTags] = useState({});
-  const [activePlacementSuggestion, setActivePlacementSuggestion] = useState(null);
   const [isTemplatesModalOpen, setIsTemplatesModalOpen] = useState(false);
-  const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
   const [previewingTemplate, setPreviewingTemplate] = useState(null);
   const [templateFilter, setTemplateFilter] = useState("all");
@@ -2547,7 +2542,7 @@ export default function Index() {
   const handleOpenTagging = (item) => {
     if (!isConnected) {
       shopify?.toast?.show("Please connect your Instagram account first to tag products", { isError: true });
-      setIsSetupModalOpen(true);
+      navigate("/app/guide");
       return;
     }
     if (!isPaid) {
@@ -2555,10 +2550,11 @@ export default function Index() {
       navigate("/app/plans");
       return;
     }
-    const postId = item.id || item.media_url;
-    setTaggingPost(item);
-    setTaggingPins(config.taggedProducts?.[postId] || []);
-    setActivePlacementSuggestion(null);
+    // Tagging lives at /app/tagging, which owns the full editor (product
+    // search, caption suggestions and the pin list). The home page used to
+    // render a smaller second copy of that modal, so the two drifted; it
+    // deep-links into the real one instead.
+    navigate(`/app/tagging?post=${encodeURIComponent(item.id || item.media_url)}`);
   };
 
   const handleAutoDetect = useCallback(() => {
@@ -2604,9 +2600,6 @@ export default function Index() {
       return;
     }
 
-    if (taggingPost && (taggingPost.id === postId || taggingPost.media_url === postId)) {
-      setTaggingPins((prev) => [...prev, newTag]);
-    }
 
     setSuggestedTags((prev) => {
       const remaining = (prev[postId] || []).filter((s) => s.id !== suggestion.id && s.productId !== suggestion.productId);
@@ -2621,7 +2614,7 @@ export default function Index() {
 
     setHasUnsavedChanges(true);
     shopify?.toast?.show(`Tagged "${suggestion.title}"!`);
-  }, [taggingPost, shopify]);
+  }, [shopify]);
 
   const handleApproveAllHighConfidence = useCallback(() => {
     let approvedCount = 0;
@@ -2669,85 +2662,6 @@ export default function Index() {
     shopify?.toast?.show("Suggestion dismissed");
   }, [shopify]);
 
-  const handleTagProduct = async () => {
-    if (!taggingPost) return;
-    const postId = taggingPost.id || taggingPost.media_url;
-
-    if (taggingPins.length >= 5) {
-      shopify?.toast?.show("Maximum 5 products can be tagged per post", { isError: true });
-      return;
-    }
-
-    try {
-      if (shopify?.resourcePicker) {
-        const selection = await shopify.resourcePicker({ type: "product", multiple: false });
-        if (selection && selection.length > 0) {
-          const p = selection[0];
-          const variant = p.variants?.[0];
-          const newTag = {
-            id: `tag_${Date.now()}`,
-            productId: p.id,
-            variantId: variant?.id ? String(variant.id).split("/").pop() : "default",
-            title: p.title,
-            handle: p.handle,
-            price: variant?.price || "0.00",
-            image: p.images?.[0]?.originalSrc || p.featuredImage?.url || "",
-          };
-          const updatedTags = [...taggingPins, newTag];
-          setTaggingPins(updatedTags);
-          setConfig((prev) => ({
-            ...prev,
-            taggedProducts: {
-              ...(prev.taggedProducts || {}),
-              [postId]: updatedTags,
-            },
-          }));
-          setHasUnsavedChanges(true);
-          shopify?.toast?.show(`Tagged "${p.title}"!`);
-        }
-      } else {
-        // Fallback simulation using available products
-        const sampleProd = availableProducts[taggingPins.length % availableProducts.length] || availableProducts[0];
-        const mockTag = {
-          id: `tag_${Date.now()}`,
-          productId: sampleProd?.id || `prod_${Date.now()}`,
-          variantId: sampleProd?.variantId || `var_${Date.now()}`,
-          title: sampleProd?.title || "Shoppable Product",
-          handle: sampleProd?.handle || "shoppable-product",
-          price: sampleProd?.price || "49.00",
-          image: sampleProd?.image || taggingPost.media_url || taggingPost.thumbnail_url,
-        };
-        const updatedTags = [...taggingPins, mockTag];
-        setTaggingPins(updatedTags);
-        setConfig((prev) => ({
-          ...prev,
-          taggedProducts: {
-            ...(prev.taggedProducts || {}),
-            [postId]: updatedTags,
-          },
-        }));
-        setHasUnsavedChanges(true);
-        shopify?.toast?.show(`Tagged "${mockTag.title}"!`);
-      }
-    } catch (err) {
-      console.warn("Tag product error:", err);
-    }
-  };
-
-  const handleRemovePin = (tagId) => {
-    const updatedTags = taggingPins.filter((p) => p.id !== tagId);
-    setTaggingPins(updatedTags);
-    const postId = taggingPost.id || taggingPost.media_url;
-    setConfig((prev) => ({
-      ...prev,
-      taggedProducts: {
-        ...(prev.taggedProducts || {}),
-        [postId]: updatedTags,
-      },
-    }));
-    setHasUnsavedChanges(true);
-    shopify?.toast?.show("Tag removed");
-  };
 
   const isSyncing = fetcher.state !== "idle";
 
@@ -4437,7 +4351,6 @@ export default function Index() {
                     handleSaveConfig={handleSaveConfig}
                     isSaving={isSaving}
                     hasUnsavedChanges={hasUnsavedChanges}
-                    setIsSetupModalOpen={setIsSetupModalOpen}
                     onCloseEditor={handleCloseEditorClick}
                   />
                 </div>
@@ -4562,129 +4475,62 @@ export default function Index() {
               </div>
             </div>
 
-        {/* ── Feed Analytics (Below Live Feed) ── */}
-        {isConnected && (
-          <Card padding="300">
-            <BlockStack gap="250">
-              <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                <InlineStack gap="200" blockAlign="center">
-                  <Text variant="headingSm" as="h3" fontWeight="bold">
-                    Analytics
-                  </Text>
-                  <Badge tone="info">30 Days</Badge>
-                </InlineStack>
-                <Button
-                  size="slim"
-                  variant="plain"
-                  icon={ViewIcon}
-                  onClick={() => navigate("/app/analytics")}
-                >
-                  View Details →
-                </Button>
-              </InlineStack>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                  gap: "12px",
-                }}
-              >
-                {/* Metric 1: Storefront Impressions */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      Storefront Views
-                    </Text>
-                    <Icon source={ViewIcon} tone="subdued" />
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {(loaderData.analyticsSummary?.views || 0).toLocaleString()}
-                    </Text>
-                  </div>
-                </div>
-
-                {/* Metric 2: Product & Tag Clicks */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      Product Clicks
-                    </Text>
-                    <Icon source={StoreIcon} tone="subdued" />
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {(loaderData.analyticsSummary?.clicks || 0).toLocaleString()}
-                    </Text>
-                  </div>
-                </div>
-
-                {/* Metric 3: Click-Through Rate */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      CTR
-                    </Text>
-                    <Badge tone={Number(loaderData.analyticsSummary?.ctr || 0) > 0 ? "success" : "subdued"}>
-                      {loaderData.analyticsSummary?.ctr || "0.0"}%
-                    </Badge>
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {loaderData.analyticsSummary?.ctr || "0.0"}%
-                    </Text>
-                  </div>
-                </div>
-
-                {/* Metric 4: Shoppable Feed Status */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      Shoppable Posts
-                    </Text>
-                    <Badge tone={taggingStats.taggedPosts > 0 ? "success" : "subdued"}>
-                      {taggingStats.shoppableRate}%
-                    </Badge>
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {taggingStats.taggedPosts} / {taggingStats.totalPosts}
-                    </Text>
-                  </div>
-                </div>
-              </div>
-            </BlockStack>
-          </Card>
-        )}
+        {/* ── Explore ─────────────────────────────────────────────────────── */}
+        {/* Each row links to the route that owns the feature. The home page
+            used to render a second copy of the analytics tiles inline, which
+            meant two implementations of the same screen drifting apart and no
+            way for a merchant to tell which was authoritative. The 30-day
+            numbers stay here as row context — a summary, not a second
+            dashboard. See app/routes/app.analytics.jsx for the real thing. */}
+        <DashCard icon="grid" title="Explore">
+          <div style={{ borderTop: "1px solid #e3e3e3" }}>
+            <DashRow
+              first
+              title="Analytics"
+              description={
+                isConnected
+                  ? `Last 30 days: ${(loaderData.analyticsSummary?.views || 0).toLocaleString()} views · ${(loaderData.analyticsSummary?.clicks || 0).toLocaleString()} product clicks · ${loaderData.analyticsSummary?.ctr || "0.0"}% CTR`
+                  : "Storefront views, product clicks and CTR, once your feed is live."
+              }
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/analytics")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Product tagging"
+              description={
+                isConnected
+                  ? `${taggingStats.taggedPosts} of ${taggingStats.totalPosts} posts are shoppable (${taggingStats.shoppableRate}%).`
+                  : "Link posts to products so a photo leads to a product page."
+              }
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/tagging")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Guide & setup"
+              description="Step-by-step setup, theme placement and troubleshooting."
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/guide")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Plans"
+              description="Compare Starter and Pro, and manage your subscription."
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/plans")}>
+                  Open
+                </button>
+              }
+            />
+          </div>
+        </DashCard>
 
         {/* ── High-Fidelity Instagram Storefront Modal (Identical to Storefront) ── */}
         {selectedPost && (() => {
@@ -5249,240 +5095,6 @@ export default function Index() {
           );
         })()}
 
-        {/* ── Shopify Polaris Tagging Studio Modal ── */}
-        {taggingPost && (() => {
-          const postId = taggingPost.id || taggingPost.media_url;
-          const postSuggestions = suggestedTags[postId] || [];
-
-          return (
-            <Modal
-              open={Boolean(taggingPost)}
-              onClose={() => setTaggingPost(null)}
-              title="Tag Products on Instagram Post"
-              size="large"
-              primaryAction={{
-                content: "Done",
-                onAction: () => {
-                  setTaggingPost(null);
-                  shopify?.toast?.show("Product tags saved! Click Save in the top bar to publish.");
-                },
-              }}
-            >
-              <Modal.Section flush>
-                <div style={{ display: "flex", flexDirection: "row", minHeight: "480px", background: "#f8fafc" }}>
-                  {/* Left Column: Post Preview & Caption */}
-                  <div
-                    style={{
-                      flex: 1.1,
-                      background: "#0f172a",
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      position: "relative",
-                      padding: "20px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        position: "relative",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        maxWidth: "100%",
-                        maxHeight: "360px",
-                        borderRadius: "10px",
-                        overflow: "hidden",
-                        boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
-                      }}
-                    >
-                      <img
-                        src={taggingPost.media_url || taggingPost.thumbnail_url}
-                        alt="Post Preview"
-                        style={{ display: "block", maxWidth: "100%", maxHeight: "360px", objectFit: "contain" }}
-                      />
-                    </div>
-
-                    <div
-                      style={{
-                        width: "100%",
-                        marginTop: "16px",
-                        background: "rgba(255, 255, 255, 0.08)",
-                        backdropFilter: "blur(6px)",
-                        padding: "10px 14px",
-                        borderRadius: "8px",
-                        color: "white",
-                        fontSize: "12px",
-                        lineHeight: "1.4",
-                        maxHeight: "80px",
-                        overflowY: "auto",
-                      }}
-                    >
-                      <strong style={{ color: "#93c5fd" }}>Caption:</strong> {taggingPost.caption || "No caption"}
-                    </div>
-                  </div>
-
-                  {/* Right Column: Tagged Products & AI Match Suggestions */}
-                  <div
-                    style={{
-                      flex: 1.3,
-                      background: "white",
-                      borderLeft: "1px solid #e2e8f0",
-                      display: "flex",
-                      flexDirection: "column",
-                      maxHeight: "540px",
-                    }}
-                  >
-                    <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <Text variant="headingSm" as="h3" fontWeight="bold">
-                        Tagged Products ({taggingPins.length})
-                      </Text>
-                      <Button
-                        size="slim"
-                        variant="primary"
-                        icon={PlusIcon}
-                        onClick={handleTagProduct}
-                      >
-                        + Add Product
-                      </Button>
-                    </div>
-
-                    <div style={{ flex: 1, overflowY: "auto", padding: "16px" }}>
-                      <BlockStack gap="400">
-                        {/* 1. Pending Detected Suggestions */}
-                        {postSuggestions.length > 0 && (
-                          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "10px", padding: "12px" }}>
-                            <BlockStack gap="250">
-                              <InlineStack align="space-between" blockAlign="center">
-                                <Text variant="bodySm" fontWeight="bold">
-                                  AI Match Suggestions ({postSuggestions.length})
-                                </Text>
-                                <Button
-                                  size="micro"
-                                  variant="plain"
-                                  tone="success"
-                                  onClick={() => {
-                                    postSuggestions.forEach((s) => handleApproveSuggestion(postId, s));
-                                  }}
-                                >
-                                  Approve All
-                                </Button>
-                              </InlineStack>
-
-                              <BlockStack gap="200">
-                                {postSuggestions.map((sug) => (
-                                  <div
-                                    key={sug.id}
-                                    style={{
-                                      background: "#ffffff",
-                                      border: "1px solid #fde68a",
-                                      borderRadius: "8px",
-                                      padding: "10px 12px",
-                                      display: "flex",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                      gap: "10px",
-                                    }}
-                                  >
-                                    <InlineStack gap="200" blockAlign="center">
-                                      {sug.image ? (
-                                        <img
-                                          src={sug.image}
-                                          alt={sug.title}
-                                          style={{ width: "36px", height: "36px", borderRadius: "6px", objectFit: "cover" }}
-                                        />
-                                      ) : (
-                                        <div style={{ width: "36px", height: "36px", borderRadius: "6px", background: "#f1f5f9" }} />
-                                      )}
-                                      <div style={{ minWidth: 0, maxWidth: "180px" }}>
-                                        <Text variant="bodySm" fontWeight="bold" truncate>
-                                          {sug.title}
-                                        </Text>
-                                        <Text variant="bodyXs" tone="subdued">
-                                          ${sug.price}
-                                        </Text>
-                                      </div>
-                                    </InlineStack>
-
-                                    <InlineStack gap="100">
-                                      <Button
-                                        size="micro"
-                                        variant="plain"
-                                        tone="critical"
-                                        onClick={() => handleDismissSuggestion(postId, sug.id)}
-                                      >
-                                        Dismiss
-                                      </Button>
-                                      <Button
-                                        size="micro"
-                                        variant="primary"
-                                        onClick={() => handleApproveSuggestion(postId, sug)}
-                                      >
-                                        Add Tag
-                                      </Button>
-                                    </InlineStack>
-                                  </div>
-                                ))}
-                              </BlockStack>
-                            </BlockStack>
-                          </div>
-                        )}
-
-                        {/* 2. Active Tagged Products List */}
-                        <div>
-                          {taggingPins.length === 0 ? (
-                            <div style={{ textAlign: "center", padding: "32px 16px", background: "#f8fafc", borderRadius: "8px", border: "1px dashed #cbd5e1" }}>
-                              <Text variant="bodySm" fontWeight="semibold">No products tagged on this post yet</Text>
-                              <div style={{ marginTop: "4px" }}>
-                                <Text variant="bodyXs" tone="subdued">Click "+ Add Product" to search and tag catalog products.</Text>
-                              </div>
-                            </div>
-                          ) : (
-                            <BlockStack gap="200">
-                              {taggingPins.map((pin, idx) => (
-                                <Box key={pin.id || idx} padding="250" background="bg-surface-secondary" borderRadius="200">
-                                  <InlineStack align="space-between" blockAlign="center">
-                                    <InlineStack gap="200" blockAlign="center">
-                                      {pin.image ? (
-                                        <img
-                                          src={pin.image}
-                                          alt={pin.title}
-                                          style={{ width: "40px", height: "40px", borderRadius: "6px", objectFit: "cover", flexShrink: 0 }}
-                                        />
-                                      ) : (
-                                        <div style={{ width: "40px", height: "40px", borderRadius: "6px", background: "#e2e8f0", flexShrink: 0 }} />
-                                      )}
-                                      <div style={{ overflow: "hidden", maxWidth: "220px" }}>
-                                        <Text variant="bodySm" fontWeight="bold" truncate>
-                                          {pin.title}
-                                        </Text>
-                                        <Text variant="bodyXs" tone="subdued">
-                                          ${pin.price}
-                                        </Text>
-                                      </div>
-                                    </InlineStack>
-                                    <Button
-                                      icon={XIcon}
-                                      variant="plain"
-                                      tone="critical"
-                                      size="micro"
-                                      onClick={() => handleRemovePin(pin.id)}
-                                      accessibilityLabel="Remove tagged product"
-                                    />
-                                  </InlineStack>
-                                </Box>
-                              ))}
-                            </BlockStack>
-                          )}
-                        </div>
-                      </BlockStack>
-                    </div>
-                  </div>
-                </div>
-              </Modal.Section>
-            </Modal>
-          );
-        })()}
 
         {/* ── Templates Library Modal ── */}
         <Modal
@@ -5596,221 +5208,6 @@ export default function Index() {
           </Modal.Section>
         </Modal>
 
-        {/* ── Welcome Onboarding Setup Guide Modal ── */}
-        <Modal
-          open={isSetupModalOpen}
-          onClose={() => {
-            setIsSetupModalOpen(false);
-            if (typeof window !== "undefined") localStorage.setItem("setup_modal_dismissed", "1");
-          }}
-          title="Welcome to AI Instafeed Expert!"
-          primaryAction={{
-            content: isConnected ? "Go to Dashboard" : "Close",
-            onAction: () => {
-              setIsSetupModalOpen(false);
-              if (typeof window !== "undefined") localStorage.setItem("setup_modal_dismissed", "1");
-            },
-          }}
-        >
-          <Modal.Section>
-            <BlockStack gap="400">
-              <Text variant="bodyMd" tone="subdued">
-                Welcome aboard! Complete these 3 quick steps to connect your Instagram account and activate your feed on your Shopify store.
-              </Text>
-
-              {/* Step 1: Connect Instagram */}
-              <Card>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="headingSm" as="h3" fontWeight="bold">
-                      1. Connect Instagram Account
-                    </Text>
-                    <Badge tone={isConnected ? "success" : "attention"}>
-                      {isConnected ? "Connected" : "Action Needed"}
-                    </Badge>
-                  </InlineStack>
-
-                  {isConnected ? (
-                    <BlockStack gap="200">
-                      <Banner tone="success">
-                        <Text variant="bodySm">
-                          Connected to <strong>@{instaData?.username || config.instagramHandle}</strong> ({instaData?.media?.data?.length || 0} posts synced).
-                        </Text>
-                      </Banner>
-                      <InlineStack gap="200">
-                        <Button
-                          size="slim"
-                          loading={isSyncing}
-                          onClick={() => {
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }}
-                        >
-                          Re-sync Posts
-                        </Button>
-                        <Button size="slim" tone="critical" onClick={() => setIsDisconnectConfirmOpen(true)}>
-                          Disconnect
-                        </Button>
-                      </InlineStack>
-                    </BlockStack>
-                  ) : (
-                    <BlockStack gap="300">
-                      <Box padding="300" background="bg-surface-secondary" borderRadius="200">
-                        <BlockStack gap="100">
-                          <Text variant="bodySm" fontWeight="semibold">Public Business/Creator account required</Text>
-                          <Text variant="bodySm" tone="subdued">
-                            Instagram requires a public Professional (Creator or Business) account for API access. If you have a Personal account, switch for free in 15 seconds: Instagram app → Settings → Account type and tools → Switch to Professional account.
-                          </Text>
-                        </BlockStack>
-                      </Box>
-                      <div
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
-                            e.preventDefault();
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }
-                        }}
-                      >
-                      <InlineStack gap="200" wrap={false} blockAlign="end">
-                        <div style={{ flex: 1 }}>
-                          <TextField
-                            label="Instagram username"
-                            prefix="@"
-                            placeholder="yourbrand"
-                            helpText={
-                              config.instagramHandle
-                                ? `We'll connect: instagram.com/${config.instagramHandle}`
-                                : "Type your username or paste a link like https://instagram.com/yourbrand"
-                            }
-                            clearButton
-                            onClearButtonClick={() => setConfig((prev) => ({ ...prev, instagramHandle: "" }))}
-                            value={config.instagramHandle}
-                            autoComplete="off"
-                            onChange={(val) => {
-                              let v = val;
-                              if (v.includes("instagram.com/")) {
-                                try {
-                                  const url = new URL(v.startsWith("http") ? v : `https://${v}`);
-                                  const parts = url.pathname.split("/").filter(Boolean);
-                                  if (parts.length > 0) v = parts[0];
-                                } catch {
-                                  const parts = v.replace(/\/$/, "").split("/");
-                                  v = parts[parts.length - 1].split("?")[0];
-                                }
-                              }
-                              v = v.replace("@", "").split("?")[0].trim();
-                              setConfig((prev) => ({ ...prev, instagramHandle: v }));
-                              setConnectError(null);
-                            }}
-                          />
-                        </div>
-                        <Button
-                          variant="primary"
-                          loading={isSyncing}
-                          onClick={() => {
-                            if (!config.instagramHandle.trim()) {
-                              shopify?.toast?.show("Please enter an Instagram handle", { isError: true });
-                              return;
-                            }
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }}
-                        >
-                          Connect
-                        </Button>
-                      </InlineStack>
-                      </div>
-                      {connectError && (
-                        <Banner tone="critical">
-                          <Text variant="bodySm">{linkifyText(connectError)}</Text>
-                        </Banner>
-                      )}
-                    </BlockStack>
-                  )}
-                </BlockStack>
-              </Card>
-
-              {/* Step 2: Add Section in Theme */}
-              <Card>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <BlockStack gap="050">
-                      <Text variant="headingSm" as="h3" fontWeight="bold">
-                        2. Add Instagram Section to Homepage
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        Adds the feed block onto your store's homepage layout.
-                      </Text>
-                    </BlockStack>
-                    <InlineStack gap="200" blockAlign="center">
-                      <Badge tone={setupStep2 ? "success" : "attention"}>
-                        {setupStep2 ? "Added to Theme" : "Action Needed"}
-                      </Badge>
-                      <Button
-                        variant={!setupStep2 ? "primary" : "secondary"}
-                        icon={PlusIcon}
-                        onClick={() => window.open(themeAddSectionUrl, "_blank")}
-                      >
-                        {setupStep2 ? "Edit Section ↗" : "1-Click: Add Section ↗"}
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </BlockStack>
-              </Card>
-
-              {/* Step 3: Enable App Embed */}
-              <Card>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <BlockStack gap="050">
-                      <Text variant="headingSm" as="h3" fontWeight="bold">
-                        3. Enable App Embed in Theme
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        Activates popup shopping modals and high-speed asset preloading.
-                      </Text>
-                    </BlockStack>
-                    <InlineStack gap="200" blockAlign="center">
-                      <Badge tone={setupStep3 ? "success" : "attention"}>
-                        {setupStep3 ? "Active in Theme" : "Action Needed"}
-                      </Badge>
-                      <Button
-                        variant={setupStep2 && !setupStep3 ? "primary" : "secondary"}
-                        icon={ExternalIcon}
-                        onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
-                      >
-                        Turn ON Embed ↗
-                      </Button>
-                      <Button
-                        loading={isVerifyingEmbed}
-                        onClick={handleVerifyEmbed}
-                      >
-                        Verify Status
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </BlockStack>
-              </Card>
-
-              {allTasksDone && (
-                <Banner tone="success">
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <Text variant="bodySm">
-                      Everything is configured and live on your store!
-                    </Text>
-                    <Button variant="primary" icon={ExternalIcon} onClick={() => window.open(storefrontPreviewUrl, "_blank")}>
-                      View on Live Storefront ↗
-                    </Button>
-                  </InlineStack>
-                </Banner>
-              )}
-            </BlockStack>
-          </Modal.Section>
-        </Modal>
 
         {/* ── Single Template Preview Modal ── */}
         {previewingTemplate && (
