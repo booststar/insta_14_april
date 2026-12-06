@@ -54,7 +54,6 @@ import {
   HeartIcon,
   ChatIcon,
   StarIcon,
-  StoreIcon,
   DesktopIcon,
   MobileIcon,
   ViewIcon,
@@ -66,7 +65,7 @@ import {
   MagicIcon,
   SettingsIcon,
   EmailIcon,
-  LockIcon,
+  LockIcon,
 } from "@shopify/polaris-icons";
 import {
   CANVAS_BG,
