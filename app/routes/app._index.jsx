@@ -62,7 +62,6 @@ import {
   PlusIcon,
   CheckCircleIcon,
   EditIcon,
-  MagicIcon,
   SettingsIcon,
   EmailIcon,
   LockIcon,
@@ -75,6 +74,7 @@ import {
   CapabilityGrid,
   Icon as LineIcon,
   Pill,
+  cardStyle,
   primaryButtonStyle,
   secondaryButtonStyle,
   linkButtonStyle,
@@ -3883,36 +3883,37 @@ export default function Index() {
         {/* ── Setup & Onboarding Guide ── */}
         {isSetupGuideVisible && (
           <div id="welcome-widget-card">
-            <Card padding="300">
+            <DashCard
+              icon="checklist"
+              title="Setup checklist"
+              pill={
+                <>
+                  <Pill
+                    tone={allTasksDone ? "success" : onboardingCompletedCount > 0 ? "neutral" : "warning"}
+                    icon={allTasksDone ? "check" : undefined}
+                  >
+                    {`${onboardingCompletedCount} of 5 complete`}
+                  </Pill>
+                  {isConnected && (instaData?.username || config.instagramHandle) && (
+                    <Pill tone="success" icon="instagram">
+                      {`@${instaData?.username || config.instagramHandle}`}
+                    </Pill>
+                  )}
+                </>
+              }
+              actions={
+                <button
+                  type="button"
+                  style={linkButtonStyle}
+                  onClick={handleDismissOnboarding}
+                  aria-label="Hide onboarding checklist"
+                >
+                  Hide
+                </button>
+              }
+            >
+              <div style={{ padding: "0 20px 16px", borderTop: "1px solid #e3e3e3", paddingTop: 16 }}>
               <BlockStack gap="250">
-                {/* Stepper Header */}
-                <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                  <InlineStack gap="200" blockAlign="center" wrap>
-                    <Text variant="headingSm" as="h2" fontWeight="bold">
-                      Setup Checklist
-                    </Text>
-                    <Badge tone={allTasksDone ? "success" : onboardingCompletedCount > 0 ? "info" : "attention"}>
-                      {`${onboardingCompletedCount} of 5 Completed`}
-                    </Badge>
-                    {isConnected && (instaData?.username || config.instagramHandle) && (
-                      <Badge tone="success">
-                        {`@${instaData?.username || config.instagramHandle}`}
-                      </Badge>
-                    )}
-                  </InlineStack>
-
-                  <InlineStack gap="150" blockAlign="center">
-                    <Button
-                      variant="plain"
-                      size="slim"
-                      onClick={handleDismissOnboarding}
-                      accessibilityLabel="Hide onboarding checklist"
-                    >
-                      Hide
-                    </Button>
-                  </InlineStack>
-                </InlineStack>
-
                 <div style={{ marginBottom: "10px" }}>
                   <ProgressBar
                     progress={(onboardingCompletedCount / 5) * 100}
@@ -4245,68 +4246,52 @@ export default function Index() {
                   </InlineStack>
                 </Box>
               </BlockStack>
-            </Card>
+              </div>
+            </DashCard>
           </div>
         )}
 
         {/* ── Shoppable Tags (Top Bar - Only when Connected) ── */}
         {isConnected && (
-          <Card padding="300">
-            <InlineStack align="space-between" blockAlign="center" wrap gap="300">
-              {/* Left: Title & Live Metric Badges */}
-              <InlineStack gap="300" blockAlign="center" wrap>
-                <Text variant="headingSm" as="h3" fontWeight="bold">
-                  Shoppable Tags
-                </Text>
-                <InlineStack gap="150" blockAlign="center" wrap>
-                  <Badge tone={taggingStats.taggedPosts > 0 ? "success" : "info"}>
-                    {`${taggingStats.taggedPosts}/${taggingStats.totalPosts} Tagged (${taggingStats.shoppableRate}%)`}
-                  </Badge>
-                  {taggingStats.untaggedPosts > 0 && (
-                    <Badge tone="attention">
-                      {`${taggingStats.untaggedPosts} Untagged`}
-                    </Badge>
-                  )}
-                  <Badge>
-                    {`${taggingStats.totalPins} Tags`}
-                  </Badge>
-                  {totalSuggestionsCount > 0 && (
-                    <Badge tone="magic">
-                      {`${totalSuggestionsCount} AI Matches`}
-                    </Badge>
-                  )}
-                </InlineStack>
-              </InlineStack>
-
-              {/* Right: Functional Action Buttons */}
-              <InlineStack gap="200" wrap>
-                <Button
-                  size="slim"
-                  variant="primary"
-                  icon={MagicIcon}
-                  onClick={handleAutoDetect}
-                  loading={isSyncing}
-                >
-                  AI Auto-Detect
-                </Button>
-                {totalSuggestionsCount > 0 && (
-                  <Button
-                    size="slim"
-                    variant="primary"
-                    onClick={handleApproveAllHighConfidence}
-                  >
-                    {`Approve AI Tags (${totalSuggestionsCount})`}
-                  </Button>
+          <DashCard
+            icon="tag"
+            title="Shoppable tags"
+            pill={
+              <>
+                <Pill tone={taggingStats.taggedPosts > 0 ? "success" : "neutral"} icon={taggingStats.taggedPosts > 0 ? "check" : undefined}>
+                  {`${taggingStats.taggedPosts}/${taggingStats.totalPosts} tagged (${taggingStats.shoppableRate}%)`}
+                </Pill>
+                {taggingStats.untaggedPosts > 0 && (
+                  <Pill tone="warning">{`${taggingStats.untaggedPosts} untagged`}</Pill>
                 )}
-                <Button
-                  size="slim"
-                  onClick={() => navigate("/app/tagging")}
+                <Pill>{`${taggingStats.totalPins} tags`}</Pill>
+                {totalSuggestionsCount > 0 && (
+                  <Pill icon="sparkle">{`${totalSuggestionsCount} AI matches`}</Pill>
+                )}
+              </>
+            }
+            actions={
+              <>
+                <button
+                  type="button"
+                  style={{ ...primaryButtonStyle, opacity: isSyncing ? 0.7 : 1 }}
+                  disabled={isSyncing}
+                  onClick={handleAutoDetect}
                 >
-                  Tag Products
-                </Button>
-              </InlineStack>
-            </InlineStack>
-          </Card>
+                  <LineIcon name="sparkle" size={14} />
+                  {isSyncing ? "Detecting…" : "AI auto-detect"}
+                </button>
+                {totalSuggestionsCount > 0 && (
+                  <button type="button" style={primaryButtonStyle} onClick={handleApproveAllHighConfidence}>
+                    {`Approve AI tags (${totalSuggestionsCount})`}
+                  </button>
+                )}
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/tagging")}>
+                  Tag products
+                </button>
+              </>
+            }
+          />
         )}
 
         {/* ── Main Dashboard Layout (Configurator & Live Storefront Preview) ── */}
@@ -4366,7 +4351,7 @@ export default function Index() {
                   width: "100%",
                 }}
               >
-                <Card>
+                <div style={{ ...cardStyle, padding: 16 }}>
                   <div style={{ position: "relative" }}>
                     {isApplyingTemplate && (
                       <div
@@ -4398,11 +4383,11 @@ export default function Index() {
                             Live Storefront Preview
                           </Text>
                           {hasUnsavedChanges ? (
-                            <Badge tone="attention">Unsaved Changes</Badge>
+                            <Pill tone="warning">Unsaved changes</Pill>
                           ) : isEditingDesign ? (
-                            <Badge tone="info">Editing</Badge>
+                            <Pill tone="neutral">Editing</Pill>
                           ) : (
-                            <Badge tone="success">Saved & Live</Badge>
+                            <Pill tone="success" icon="check">Saved &amp; live</Pill>
                           )}
                         </InlineStack>
 
@@ -4470,7 +4455,7 @@ export default function Index() {
                       </div>
                     </BlockStack>
                   </div>
-                </Card>
+                </div>
               </div>
             </div>
 

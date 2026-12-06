@@ -13,6 +13,29 @@
  *   • inline line icons only — NO emoji and NO icon font, so every card title
  *     and action link reads at a glance without a webfont round-trip
  *
+ * ── Where this applies, and where Polaris still owns the screen ──────────
+ *
+ * The rule, so the two systems stop competing on one page:
+ *
+ *   dashboardUI owns PAGE CHROME — the cards, headers, status pills, rows
+ *   and buttons that make up the dashboard surface.
+ *
+ *   Polaris owns FORMS AND MODALS — every input, Select, Checkbox,
+ *   RangeSlider, ProgressBar and Modal, wherever it appears.
+ *
+ * The split is not a compromise, it is the point. Polaris' form controls
+ * carry accessibility work (labelling, focus handling, error association,
+ * keyboard behaviour) that hand-rolled inline-styled inputs would silently
+ * drop, and a modal re-implemented here would lose focus trapping. Chrome
+ * has no such burden, which is why it is cheap to own and worth owning: it
+ * is what makes this app look like its sibling.
+ *
+ * Concretely, in app/routes/app._index.jsx: the dashboard shell contains no
+ * Polaris Card and no Polaris Badge. The configurator and the modals below
+ * it are Polaris throughout. If you find yourself reaching for Badge in the
+ * shell, use Pill; if you find yourself hand-building a labelled input
+ * here, use Polaris instead.
+ *
  * Why plain objects and inline styles instead of Polaris components:
  * the rest of this route is React Polaris, and Polaris cards cannot express
  * this header/row rhythm without fighting its padding tokens. Keeping the
