@@ -1482,7 +1482,7 @@ export default function AdminEmailsPage() {
                                 rel="noreferrer"
                                 style={{ fontSize: "11px", color: "#0284c7", textDecoration: "underline" }}
                               >
-                                Test Open Tracking Pixel URL ↗
+                                Test Open Tracking Pixel URL
                               </a>
                             </Box>
                           </BlockStack>
@@ -1513,7 +1513,7 @@ export default function AdminEmailsPage() {
                                 rel="noreferrer"
                                 style={{ fontSize: "11px", color: "#833ab4", textDecoration: "underline" }}
                               >
-                                Test Click Redirect URL ↗
+                                Test Click Redirect URL
                               </a>
                             </Box>
                           </BlockStack>

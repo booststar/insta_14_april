@@ -20,7 +20,6 @@ import { sendSupportEmail, sendSetupReminderEmail } from "../utils/email.server"
 import prisma from "../db.server.js";
 import {
   Page,
-  Layout,
   Card,
   Text,
   Badge,
@@ -39,9 +38,6 @@ import {
   ProgressBar,
   Modal,
   Icon,
-  SkeletonPage,
-  SkeletonBodyText,
-  SkeletonDisplayText,
   Spinner,
 } from "@shopify/polaris";
 import {
@@ -58,12 +54,9 @@ import {
   MobileIcon,
   ViewIcon,
   ExternalIcon,
-  PlayIcon,
   PlusIcon,
   CheckCircleIcon,
   EditIcon,
-  SettingsIcon,
-  EmailIcon,
   LockIcon,
 } from "@shopify/polaris-icons";
 import {
@@ -78,6 +71,7 @@ import {
   primaryButtonStyle,
   secondaryButtonStyle,
   linkButtonStyle,
+  keyActivates,
 } from "../components/dashboardUI.jsx";
 import { UnsavedChangesDialog } from "../components/UnsavedChangesDialog.jsx";
 
@@ -457,7 +451,7 @@ export const action = async ({ request }) => {
         message: isEmbedOk && isSectionOk
           ? "Theme verified! Both the 'Instafeed Activation' app embed and 'Instafeed: Feed Grid' app block are active."
           : isSectionOk && !isEmbedOk
-          ? "App block is active, but the 'Instafeed Activation' app embed is turned OFF. Please turn it ON in Theme Editor → App Embeds."
+          ? "App block is active, but the 'Instafeed Activation' app embed is turned OFF. Please turn it ON in Theme Editor, under App Embeds."
           : !isSectionOk && isEmbedOk
           ? "App embed is enabled, but the 'Instafeed: Feed Grid' app block has not been added yet. Please add it to your theme."
           : "Not detected yet. Make sure you clicked Save in the Theme Editor top right corner, then wait a few seconds and click Verify again.",
@@ -1035,14 +1029,12 @@ function UnifiedConfigurator({
   onAutoDetect,
   totalSuggestionsCount,
   onApproveAllHighConfidence,
-  showStorySection,
   totalPostsCount,
   shopify,
   navigate,
   onApplyTemplate,
   handleSaveConfig,
   isSaving,
-  hasUnsavedChanges,
   onCloseEditor,
 }) {
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -1145,6 +1137,9 @@ function UnifiedConfigurator({
               const isMatching = isTemplateMatch(template);
               return (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={keyActivates}
                   key={template.id}
                   onClick={() => onApplyTemplate(template)}
                   style={{
@@ -1196,22 +1191,31 @@ function UnifiedConfigurator({
       {/* ── Optional Customization Accordion ── */}
       <Card>
         <BlockStack gap="300">
-          <InlineStack align="space-between" blockAlign="center">
-            <div
-              onClick={() => setIsCustomizingExpanded(!isCustomizingExpanded)}
-              style={{ cursor: "pointer", flex: 1 }}
-            >
-              <Text variant="headingSm" as="h3" fontWeight="bold">
-                Customize Design
-              </Text>
-            </div>
-            <Button
-              variant="plain"
-              icon={isCustomizingExpanded ? ChevronUpIcon : ChevronDownIcon}
-              onClick={() => setIsCustomizingExpanded(!isCustomizingExpanded)}
-              accessibilityLabel="Toggle customizer accordion"
-            />
-          </InlineStack>
+          <button
+            type="button"
+            onClick={() => setIsCustomizingExpanded(!isCustomizingExpanded)}
+            aria-expanded={isCustomizingExpanded}
+            aria-controls="unified-customizer-collapsible"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              width: "100%",
+              background: "none",
+              border: "none",
+              padding: 0,
+              cursor: "pointer",
+              font: "inherit",
+              textAlign: "left",
+            }}
+          >
+            <Text variant="headingSm" as="h3" fontWeight="bold">
+              Customize Design
+            </Text>
+            <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}>
+              <Icon source={isCustomizingExpanded ? ChevronUpIcon : ChevronDownIcon} />
+            </span>
+          </button>
 
           <Collapsible open={isCustomizingExpanded} id="unified-customizer-collapsible">
             <div style={{ paddingTop: "12px", display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -1572,6 +1576,9 @@ function UnifiedConfigurator({
                             <div style={{ display: "flex", gap: "8px", marginTop: "6px" }}>
                               {["#e1306c", "#833ab4", "#405de6", "#fd1d1d", "#fcb045", "#10b981", "#000000"].map((c) => (
                                 <div
+                                  role="button"
+                                  tabIndex={0}
+                                  onKeyDown={keyActivates}
                                   key={c}
                                   onClick={() => updateConfig("stories", "ringColor", c)}
                                   style={{
@@ -2656,6 +2663,9 @@ export default function Index() {
 
     return (
       <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={keyActivates}
         key={i}
         className="grid-item"
         onClick={() => {
@@ -2732,7 +2742,7 @@ export default function Index() {
         )}
         {isVideo && (item.media_url || item.thumbnail_url) ? (
           config.postFeed.autoplay ? (
-            <video
+                        <video
               src={item.media_url}
               poster={item.thumbnail_url || FALLBACK_IMG}
               autoPlay
@@ -3058,6 +3068,9 @@ export default function Index() {
 
     return (
       <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={keyActivates}
         key="promo-story"
         className="ai-story-item ai-promo-item"
         onClick={() => setSelectedPost({ isPromo: true })}
@@ -3130,6 +3143,9 @@ export default function Index() {
 
     return (
       <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={keyActivates}
         key={item.id || i}
         className="ai-story-item"
         onClick={() => setSelectedPost(item)}
@@ -3951,6 +3967,12 @@ export default function Index() {
                         </Button>
                       </InlineStack>
                     ) : (
+                      // This div is not a control: it catches Enter bubbling up
+                      // from the handle TextField so the field submits, because
+                      // Polaris TextField exposes no onKeyDown prop. The real
+                      // interactive element is the input inside, which already
+                      // has its own label and keyboard behaviour.
+                      // eslint-disable-next-line jsx-a11y/no-static-element-interactions
                       <div
                         onKeyDown={(e) => {
                           if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
@@ -4151,7 +4173,7 @@ export default function Index() {
                         icon={!isConnected ? LockIcon : PlusIcon}
                         onClick={() => window.open(themeAddSectionUrl, "_blank")}
                       >
-                        {dynamicSectionActive ? "Edit in Theme ↗" : "Add to Theme ↗"}
+                        {dynamicSectionActive ? "Edit in Theme" : "Add to Theme"}
                       </Button>
                       <Button
                         size="slim"
@@ -4207,7 +4229,7 @@ export default function Index() {
                         icon={!isConnected ? LockIcon : ExternalIcon}
                         onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
                       >
-                        Enable Embed ↗
+                        Enable Embed
                       </Button>
                       <Button
                         size="slim"
@@ -4302,14 +4324,12 @@ export default function Index() {
                     onAutoDetect={handleAutoDetect}
                     totalSuggestionsCount={totalSuggestionsCount}
                     onApproveAllHighConfidence={handleApproveAllHighConfidence}
-                    showStorySection={showStorySection}
                     totalPostsCount={totalPostsCount}
                     shopify={shopify}
                     navigate={navigate}
                     onApplyTemplate={handleApplyTemplate}
                     handleSaveConfig={handleSaveConfig}
                     isSaving={isSaving}
-                    hasUnsavedChanges={hasUnsavedChanges}
                     onCloseEditor={handleCloseEditorClick}
                   />
                 </div>
@@ -4519,6 +4539,9 @@ export default function Index() {
 
           return (
             <div
+              role="button"
+              tabIndex={0}
+              onKeyDown={keyActivates}
               style={{
                 position: "fixed",
                 top: 0,
@@ -4541,6 +4564,9 @@ export default function Index() {
               onClick={() => setSelectedPost(null)}
             >
               <div
+                role="button"
+                tabIndex={0}
+                onKeyDown={keyActivates}
                 style={{
                   display: "flex",
                   flexDirection: "row",
@@ -4646,7 +4672,17 @@ export default function Index() {
                       }}
                     >
                       {isVideo ? (
+                        // Third-party Instagram media: the Graph API exposes no
+                        // caption or subtitle track for it, and an empty <track>
+                        // would claim captions exist when none do. The post caption
+                        // is surfaced as the accessible name instead.
+                        // eslint-disable-next-line jsx-a11y/media-has-caption
                         <video
+                          aria-label={
+                            selectedPost.caption
+                              ? `Instagram video: ${selectedPost.caption}`
+                              : "Instagram video post"
+                          }
                           src={selectedPost.media_url}
                           poster={selectedPost.thumbnail_url || undefined}
                           autoPlay
@@ -5182,7 +5218,7 @@ export default function Index() {
                       url="https://apps.shopify.com/ai-instafeed#modal-show=WriteReviewModal"
                       target="_blank"
                     >
-                      Post on Shopify App Store ↗
+                      Post on Shopify App Store
                     </Button>
                   </Box>
                 </div>
@@ -5190,7 +5226,7 @@ export default function Index() {
             ) : (
               <BlockStack gap="400">
                 <Banner tone="info">
-                  We'd love to hear your thoughts! Your feedback helps independent developers build better features for merchants like you.
+                  We&rsquo;d love to hear your thoughts! Your feedback helps independent developers build better features for merchants like you.
                 </Banner>
 
                 <BlockStack gap="200">
@@ -5242,7 +5278,7 @@ export default function Index() {
                     url="https://apps.shopify.com/ai-instafeed#modal-show=WriteReviewModal"
                     target="_blank"
                   >
-                    Review directly on App Store ↗
+                    Review directly on App Store
                   </Button>
                 </InlineStack>
               </BlockStack>

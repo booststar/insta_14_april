@@ -512,3 +512,37 @@ export function CapabilityGrid({ items }) {
     </div>
   );
 }
+
+/* ── Keyboard access for clickable surfaces ─────────────────────────────── */
+
+/**
+ * onKeyDown handler that makes a non-button element operable by keyboard.
+ *
+ * Pair it with role="button" and tabIndex={0}:
+ *
+ *   <div role="button" tabIndex={0} onKeyDown={keyActivates} onClick={...}>
+ *
+ * Why not a real <button>? Several clickable surfaces here are layout
+ * containers — a template tile, a media card, a colour swatch — whose
+ * children include images and absolutely positioned overlays. Wrapping those
+ * in a <button> either fights its box model or nests interactive elements,
+ * which is its own accessibility fault. Use a real <button> whenever the
+ * element is genuinely just a control; that is always the better answer.
+ * This is for the cases where it is not.
+ *
+ * It dispatches a click on the element rather than calling a handler, so it
+ * can be retrofitted to an existing onClick of any shape without touching
+ * it — there is no second copy of the behaviour to drift.
+ *
+ * Space is preventDefault-ed because its default action scrolls the page.
+ *
+ * @param {KeyboardEvent} event
+ */
+export function keyActivates(event) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  // Ignore keys that bubbled up from a control inside this surface, or Enter
+  // inside a text field would also trigger the surrounding card.
+  if (event.target !== event.currentTarget) return;
+  event.preventDefault();
+  event.currentTarget.click();
+}

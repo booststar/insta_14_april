@@ -5,12 +5,10 @@ import prisma from "../db.server.js";
 import { sendMonthlyReportEmail } from "../utils/email.server";
 import {
   Page,
-  Layout,
   Card,
   Text,
   Badge,
   Button,
-  ButtonGroup,
   BlockStack,
   InlineStack,
   Box,
@@ -24,7 +22,6 @@ import {
 import {
   ExternalIcon,
   ViewIcon,
-  CheckCircleIcon,
   StarIcon,
   XIcon,
 } from "@shopify/polaris-icons";
@@ -457,7 +454,7 @@ export default function AnalyticsPage() {
                   Seeing results? Leave a review & claim AI perks!
                 </Text>
                 <Text variant="bodySm" tone="subdued">
-                  AI Instafeed is <strong>100% Free Forever</strong>. Leave a quick 5-star review and we'll send free <strong>App Credits</strong> + unlock VIP <strong>AI Smart Tagging & Auto-Detection</strong>!
+                  AI Instafeed is <strong>100% Free Forever</strong>. Leave a quick 5-star review and we&rsquo;ll send free <strong>App Credits</strong> + unlock VIP <strong>AI Smart Tagging & Auto-Detection</strong>!
                 </Text>
               </BlockStack>
 
@@ -501,7 +498,7 @@ export default function AnalyticsPage() {
                     </Text>
                     <Box paddingBlockStart="100">
                       <Button size="micro" variant="plain" onClick={() => navigate("/app")}>
-                        Tag Products Now →
+                        Tag Products Now
                       </Button>
                     </Box>
                   </BlockStack>
@@ -517,7 +514,7 @@ export default function AnalyticsPage() {
                     </Text>
                     <Box paddingBlockStart="100">
                       <Button size="micro" variant="plain" onClick={() => navigate("/app")}>
-                        Explore Layouts →
+                        Explore Layouts
                       </Button>
                     </Box>
                   </BlockStack>
@@ -533,7 +530,7 @@ export default function AnalyticsPage() {
                     </Text>
                     <Box paddingBlockStart="100">
                       <Button size="micro" variant="plain" onClick={() => navigate("/app")}>
-                        Configure Stories →
+                        Configure Stories
                       </Button>
                     </Box>
                   </BlockStack>
