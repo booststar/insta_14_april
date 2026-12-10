@@ -61,8 +61,6 @@ import {
   CANVAS_BG,
   DashCard,
   DashRow,
-  DeltaTiles,
-  CapabilityGrid,
   Icon as LineIcon,
   Pill,
   StepRow,
@@ -73,39 +71,6 @@ import {
   keyActivates,
 } from "../components/dashboardUI.jsx";
 import { UnsavedChangesDialog } from "../components/UnsavedChangesDialog.jsx";
-
-/**
- * The capability grid shown on the dashboard. Static copy, so it lives at
- * module scope rather than being rebuilt on every render.
- *
- * Each icon name must exist in dashboardUI's Icon switch — an unknown name
- * renders nothing rather than throwing, so check it when adding an entry.
- */
-const FEED_CAPABILITIES = [
-  { name: "12 feed layouts", desc: "Grid, slider, highlight, reels wall, masonry and marquee.", icon: "grid" },
-  { name: "Shoppable tags", desc: "Link any post to a product so a photo leads to a product page.", icon: "tag" },
-  { name: "Story highlights", desc: "Show your Instagram highlights as a story bar above the feed.", icon: "layers" },
-  { name: "Reels and video", desc: "Plays video posts inline, with carousels expanded in a lightbox.", icon: "image" },
-  { name: "Design presets", desc: "Typography, spacing and follow-button styling without theme code.", icon: "palette" },
-  { name: "Live preview", desc: "See the exact storefront rendering while you configure it.", icon: "eye" },
-  { name: "Scheduled sync", desc: "Posts refresh in the background and are served from cache.", icon: "refresh" },
-  { name: "Feed analytics", desc: "Daily views and clicks, aggregated per store.", icon: "chart" },
-  { name: "Auto product matching", desc: "Suggests products for a post from its caption and hashtags.", icon: "sparkle" },
-  { name: "No theme edits", desc: "Installs as a theme app embed and app block — no Liquid changes.", icon: "bolt" },
-  { name: "Self-contained render", desc: "Shadow DOM, so your theme's CSS and the feed cannot collide.", icon: "lock" },
-  { name: "Email support", desc: "Reach us from the dashboard; we reply to the store's address.", icon: "chat" },
-];
-
-/**
- * Before/after tiles. Deliberately behavioural statements, not numbers: the
- * app does not measure a "before" state, and inventing one would be a lie.
- */
-const FEED_DELTA_TILES = [
-  { label: "Social proof", before: "No Instagram presence on-site", after: "Live feed on your storefront" },
-  { label: "Path to product", before: "Photos are a dead end", after: "Tagged posts link to products" },
-  { label: "Content upkeep", before: "Manual image uploads", after: "Posts sync automatically" },
-  { label: "Theme risk", before: "Custom Liquid edits", after: "App block, no theme code" },
-];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Renders plain text with any bare URLs turned into clickable links.
@@ -3745,139 +3710,6 @@ export default function Index() {
           </div>
         </div>
 
-        {/* ── Storefront feed layer (App Embed + App Block status) ───────── */}
-        {/* Shopify requires the app to surface theme-embed status. Presented
-            as one "Get set up" card with a row per requirement, rather than
-            two side-by-side tiles: a row list makes the remaining work read
-            top-to-bottom and keeps the action buttons in one column. */}
-        <div id="theme-status-card">
-          <DashCard
-            icon="bolt"
-            title="Storefront feed layer"
-            pill={
-              dynamicEmbedActive && dynamicSectionActive ? (
-                <Pill tone="success" icon="check">Active</Pill>
-              ) : (
-                <Pill tone="warning">Action required</Pill>
-              )
-            }
-            actions={
-              <>
-                {loaderData.allThemes && loaderData.allThemes.length > 1 && (
-                  <div style={{ width: "170px" }}>
-                    <Select
-                      label="Theme"
-                      labelHidden
-                      options={loaderData.allThemes.map((t) => ({
-                        label: `${t.name}${t.isLive ? " (Live)" : ""}`,
-                        value: t.id,
-                      }))}
-                      value={activeThemeId}
-                      onChange={handleSelectTheme}
-                    />
-                  </div>
-                )}
-                <button
-                  type="button"
-                  style={{ ...secondaryButtonStyle, opacity: isVerifyingEmbed ? 0.7 : 1 }}
-                  disabled={isVerifyingEmbed}
-                  onClick={() => handleVerifyEmbed(false)}
-                >
-                  <LineIcon name="refresh" size={14} />
-                  {isVerifyingEmbed ? "Checking…" : "Refresh status"}
-                </button>
-              </>
-            }
-            description={
-              <>
-                {dynamicEmbedActive && dynamicSectionActive
-                  ? "Your feed is rendering on the storefront."
-                  : "Finish the steps below to show your Instagram feed on the storefront."}
-                {"  "}
-                <span style={{ color: "#6b7280" }}>
-                  Theme: <strong>{currentThemeName || loaderData.themeName || "Live Theme"}</strong>
-                  {loaderData.isLiveTheme !== false ? " (Live)" : ""}
-                </span>
-              </>
-            }
-          >
-            <div style={{ borderTop: "1px solid #e3e3e3" }}>
-              <DashRow
-                first
-                title="App embed"
-                description="Loads the feed runtime on your storefront. Required before the feed can render."
-                action={
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <Pill tone={dynamicEmbedActive ? "success" : "critical"} icon={dynamicEmbedActive ? "check" : "alert"}>
-                      {dynamicEmbedActive ? "Enabled" : "Disabled"}
-                    </Pill>
-                    <button
-                      type="button"
-                      style={dynamicEmbedActive ? secondaryButtonStyle : primaryButtonStyle}
-                      onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
-                    >
-                      {dynamicEmbedActive ? "Configure" : "Enable in theme"}
-                      <LineIcon name="externalLink" size={13} />
-                    </button>
-                  </div>
-                }
-              />
-              <DashRow
-                title="App block"
-                description={
-                  dynamicSectionActive
-                    ? blockLocations.length > 0
-                      ? `Placed on: ${blockLocations.join(", ")}`
-                      : "Placed on: Home page"
-                    : "Place the feed section where you want it to appear."
-                }
-                action={
-                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                    <Pill tone={dynamicSectionActive ? "success" : "warning"} icon={dynamicSectionActive ? "check" : undefined}>
-                      {dynamicSectionActive ? "Active" : "Not added"}
-                    </Pill>
-                    <button
-                      type="button"
-                      style={dynamicSectionActive ? secondaryButtonStyle : primaryButtonStyle}
-                      onClick={() =>
-                        window.open(
-                          dynamicSectionActive ? themeEditorGeneralUrl : themeAddSectionUrl,
-                          "_blank"
-                        )
-                      }
-                    >
-                      {dynamicSectionActive ? "Edit in theme" : "Add to theme"}
-                      <LineIcon name="externalLink" size={13} />
-                    </button>
-                  </div>
-                }
-              />
-            </div>
-          </DashCard>
-        </div>
-
-        {/* ── How it works ───────────────────────────────────────────────── */}
-        <DashCard
-          icon="info"
-          title="How it works"
-          description="Your Instagram posts are fetched on a schedule and cached, then rendered on your storefront by a self-contained web component. Shoppable tags link a post to a product, so a visitor can go from a photo to the product page in one tap — no theme code changes required."
-        />
-
-        {/* ── What you get ───────────────────────────────────────────────── */}
-        {/* A capability grid so a merchant who has just installed can see the
-            scope of the feature set without clicking through every section. */}
-        <DashCard icon="grid" title="What you get">
-          <CapabilityGrid items={FEED_CAPABILITIES} />
-        </DashCard>
-
-        {/* ── Before vs after ────────────────────────────────────────────── */}
-        {/* Makes the app's effect legible without inventing a metric: each
-            tile states the storefront behaviour before and after, not a
-            measured number we do not have. */}
-        <DashCard icon="trendUp" title="Before vs after — storefront impact">
-          <DeltaTiles tiles={FEED_DELTA_TILES} />
-        </DashCard>
-
         {/* ── Setup & Onboarding Guide ── */}
         {isSetupGuideVisible && (
           <div id="welcome-widget-card">
@@ -4156,6 +3988,117 @@ export default function Index() {
             </DashCard>
           </div>
         )}
+
+        {/* ── Storefront feed layer (App Embed + App Block status) ───────── */}
+        {/* Shopify requires the app to surface theme-embed status. Presented
+            as one "Get set up" card with a row per requirement, rather than
+            two side-by-side tiles: a row list makes the remaining work read
+            top-to-bottom and keeps the action buttons in one column. */}
+        <div id="theme-status-card">
+          <DashCard
+            icon="bolt"
+            title="Storefront feed layer"
+            pill={
+              dynamicEmbedActive && dynamicSectionActive ? (
+                <Pill tone="success" icon="check">Active</Pill>
+              ) : (
+                <Pill tone="warning">Action required</Pill>
+              )
+            }
+            actions={
+              <>
+                {loaderData.allThemes && loaderData.allThemes.length > 1 && (
+                  <div style={{ width: "170px" }}>
+                    <Select
+                      label="Theme"
+                      labelHidden
+                      options={loaderData.allThemes.map((t) => ({
+                        label: `${t.name}${t.isLive ? " (Live)" : ""}`,
+                        value: t.id,
+                      }))}
+                      value={activeThemeId}
+                      onChange={handleSelectTheme}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  style={{ ...secondaryButtonStyle, opacity: isVerifyingEmbed ? 0.7 : 1 }}
+                  disabled={isVerifyingEmbed}
+                  onClick={() => handleVerifyEmbed(false)}
+                >
+                  <LineIcon name="refresh" size={14} />
+                  {isVerifyingEmbed ? "Checking…" : "Refresh status"}
+                </button>
+              </>
+            }
+            description={
+              <>
+                {dynamicEmbedActive && dynamicSectionActive
+                  ? "Your feed is rendering on the storefront."
+                  : "Finish the steps below to show your Instagram feed on the storefront."}
+                {"  "}
+                <span style={{ color: "#6b7280" }}>
+                  Theme: <strong>{currentThemeName || loaderData.themeName || "Live Theme"}</strong>
+                  {loaderData.isLiveTheme !== false ? " (Live)" : ""}
+                </span>
+              </>
+            }
+          >
+            <div style={{ borderTop: "1px solid #e3e3e3" }}>
+              <DashRow
+                first
+                title="App embed"
+                description="Loads the feed runtime on your storefront. Required before the feed can render."
+                action={
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Pill tone={dynamicEmbedActive ? "success" : "critical"} icon={dynamicEmbedActive ? "check" : "alert"}>
+                      {dynamicEmbedActive ? "Enabled" : "Disabled"}
+                    </Pill>
+                    <button
+                      type="button"
+                      style={dynamicEmbedActive ? secondaryButtonStyle : primaryButtonStyle}
+                      onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
+                    >
+                      {dynamicEmbedActive ? "Configure" : "Enable in theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                  </div>
+                }
+              />
+              <DashRow
+                title="App block"
+                description={
+                  dynamicSectionActive
+                    ? blockLocations.length > 0
+                      ? `Placed on: ${blockLocations.join(", ")}`
+                      : "Placed on: Home page"
+                    : "Place the feed section where you want it to appear."
+                }
+                action={
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Pill tone={dynamicSectionActive ? "success" : "warning"} icon={dynamicSectionActive ? "check" : undefined}>
+                      {dynamicSectionActive ? "Active" : "Not added"}
+                    </Pill>
+                    <button
+                      type="button"
+                      style={dynamicSectionActive ? secondaryButtonStyle : primaryButtonStyle}
+                      onClick={() =>
+                        window.open(
+                          dynamicSectionActive ? themeEditorGeneralUrl : themeAddSectionUrl,
+                          "_blank"
+                        )
+                      }
+                    >
+                      {dynamicSectionActive ? "Edit in theme" : "Add to theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                  </div>
+                }
+              />
+            </div>
+          </DashCard>
+        </div>
 
         {/* ── Shoppable Tags (Top Bar - Only when Connected) ── */}
         {isConnected && (
