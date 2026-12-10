@@ -1951,8 +1951,17 @@
 
       const { config, instaData } = json;
       applyDataAndRender(config, instaData);
-      
-    } catch (err) {}
+
+    } catch (err) {
+      // Deliberately non-fatal: whatever was already painted from the Liquid
+      // payload or the cache stays on screen. But it must not be silent. When
+      // the app proxy is misconfigured or down, this catch is the ONLY place
+      // that knows, and swallowing it turns "the feed is blank on live
+      // stores" into an unreportable mystery.
+      if (!silent) {
+        console.warn("[ai-instafeed] feed data request failed:", err && err.message);
+      }
+    }
   }
 
   if (document.readyState === "loading") {

@@ -6,7 +6,17 @@ application_url = "https://insta14april-production.up.railway.app"
 embedded = true
 
 [build]
-automatically_update_urls_on_dev = true
+# MUST stay false. This is the PRODUCTION app's config: client_id
+# 27bee79bfa6071d88605e515871d4a7d is the app that live merchants have
+# installed. With this true, every `shopify app dev` run rewrote
+# application_url AND the [app_proxy] url in Shopify to a cloudflared tunnel,
+# so live storefronts sent /apps/instafeed/data to a laptop — and to nothing
+# at all once the tunnel died. That is exactly how the storefront feed went
+# blank on live stores.
+#
+# To work on the embedded admin locally, use a SEPARATE dev app with its own
+# client_id (shopify app config link, kept in its own toml), not this one.
+automatically_update_urls_on_dev = false
 
 [webhooks]
 # Must track ApiVersion in app/shopify.server.js (ApiVersion.October25 =
