@@ -4307,12 +4307,19 @@ export default function Index() {
                               Sample posts, not your account
                             </Pill>
                           )}
+                          {/* "live" is a claim about the storefront, not about
+                              the editor, so it needs the theme block and the
+                              app embed to actually be active. Without that
+                              gate a brand-new store read "Saved & live" here
+                              while the header pill above read "0/5 set up". */}
                           {hasUnsavedChanges ? (
                             <Pill tone="warning">Unsaved changes</Pill>
                           ) : isEditingDesign ? (
                             <Pill tone="neutral">Editing</Pill>
-                          ) : (
+                          ) : allTasksDone ? (
                             <Pill tone="success" icon="check">Saved &amp; live</Pill>
+                          ) : (
+                            <Pill tone="neutral">Not on your storefront yet</Pill>
                           )}
                         </InlineStack>
 
@@ -4336,14 +4343,24 @@ export default function Index() {
 
                           <Button
                             size="slim"
-                            variant={isEditingDesign ? "secondary" : "primary"}
+                            variant={isEditingDesign || !isConnected ? "secondary" : "primary"}
                             icon={!isConnected ? LockIcon : EditIcon}
-                            disabled={!isConnected}
                             onClick={() => {
                               if (!isConnected) {
-                                shopify?.toast?.show("Please connect your Instagram account first (Step 1)", { isError: true });
-                                const step1Input = document.querySelector("#welcome-widget-card input");
-                                if (step1Input) step1Input.focus();
+                                // Not disabled: a dead button that says
+                                // "Connect to Customize" explains nothing.
+                                // Clicking it brings the checklist back (it
+                                // may be dismissed, in which case the handle
+                                // field is not in the DOM) and puts the cursor
+                                // in the field it is asking about.
+                                handleRestoreOnboarding();
+                                shopify?.toast?.show("Connect your Instagram account first");
+                                setTimeout(() => {
+                                  const card = document.getElementById("welcome-widget-card");
+                                  if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+                                  const step1Input = card?.querySelector("input");
+                                  if (step1Input) step1Input.focus();
+                                }, 120);
                                 return;
                               }
                               if (isEditingDesign) {
