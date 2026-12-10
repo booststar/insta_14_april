@@ -12,56 +12,47 @@
  * safe to call from both loaders (SSR) and action handlers.
  */
 
-// Loads .env into process.env for local development. dotenv does NOT override
-// variables already present in the environment, which is the precedence this
-// file needs: see getFacebookAccessToken below.
-import "dotenv/config";
+import fs from "fs";
+import path from "path";
 import axios from "axios";
 import { cacheGetOrSet, cacheStaleWhileRevalidate, CACHE_TTL } from "./cache.server.js";
 
 /**
- * The app-level Facebook access token.
- *
- * Both of these used to re-read .env off disk on EVERY call and let the FILE
- * WIN over process.env. Three problems, in order of how much they cost:
- *
- *  1. Backwards precedence. A stale .env in the deployed image silently beat
- *     the platform's own variable, so rotating the credential in Railway
- *     would appear to do nothing — the worst possible failure mode for the
- *     one credential all 150+ stores share, and one you would debug for hours
- *     because the variable visibly holds the new value.
- *  2. Blocking disk I/O per call, on the storefront's critical path: these are
- *     called from the crawl and from getLinkedPage, i.e. inside app-proxy
- *     requests.
- *  3. It mutated process.env as a side effect, so the first caller decided
- *     what every later caller saw.
- *
- * The file read was also redundant. dotenv (imported above) already loads
- * .env into process.env for local development, and it leaves variables that
- * are already set alone — exactly the precedence we want. Reading process.env
- * is therefore both correct and sufficient.
- *
- * @param {Record<string,string|undefined>} [env]  injectable for tests
- * @returns {string|null}
+ * Retrieve Facebook access token with dynamic fallback to .env
  */
-export function getFacebookAccessToken(env = process.env) {
-  const token = env.FACEBOOK_ACCESS_TOKEN || env.INSTAGRAM_ACCESS_TOKEN;
-  const trimmed = typeof token === "string" ? token.trim() : "";
-  return trimmed === "" ? null : trimmed;
+export function getFacebookAccessToken() {
+  let token = process.env.FACEBOOK_ACCESS_TOKEN || process.env.INSTAGRAM_ACCESS_TOKEN;
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fs.existsSync(envPath)) {
+      const envContent = fs.readFileSync(envPath, "utf-8");
+      const match = envContent.match(/FACEBOOK_ACCESS_TOKEN=["']?([^"'\r\n]+)["']?/);
+      if (match && match[1]) {
+        token = match[1].trim();
+        process.env.FACEBOOK_ACCESS_TOKEN = token;
+      }
+    }
+  } catch (_) {}
+  return token;
 }
 
 /**
- * Optional explicit Instagram Business Account ID.
- *
- * Same history and same reasoning as getFacebookAccessToken above.
- *
- * @param {Record<string,string|undefined>} [env]  injectable for tests
- * @returns {string|null}
+ * Retrieve optional explicit Instagram Business Account ID from env/.env
  */
-export function getInstagramBusinessAccountId(env = process.env) {
-  const id = env.INSTAGRAM_BUSINESS_ACCOUNT_ID;
-  const trimmed = typeof id === "string" ? id.trim() : "";
-  return trimmed === "" ? null : trimmed;
+export function getInstagramBusinessAccountId() {
+  let id = process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID;
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fs.existsSync(envPath)) {
+      const envContent = fs.readFileSync(envPath, "utf-8");
+      const match = envContent.match(/INSTAGRAM_BUSINESS_ACCOUNT_ID=["']?([^"'\r\n]+)["']?/);
+      if (match && match[1]) {
+        id = match[1].trim();
+        process.env.INSTAGRAM_BUSINESS_ACCOUNT_ID = id;
+      }
+    }
+  } catch (_) {}
+  return id || null;
 }
 
 // ── Constants ─────────────────────────────────────────────────────────────────
