@@ -1763,3 +1763,96 @@ export function getEmailPreviewHtml({
 }
 
 
+
+/**
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Operational alert to whoever runs the app — NOT to a merchant.
+ *
+ * Deliberately plain: no tracking pixel, no merchant dashboard link, no
+ * Instagram-branded template. Those belong in merchant mail and would be
+ * noise (or a broken link) in an alert about the app's own credentials.
+ *
+ * Throttled through EmailLog rather than a new table: an alert that fires on
+ * every cron tick trains you to ignore it, which defeats the purpose.
+ *
+ * @param {object} params
+ * @param {string} params.subject
+ * @param {string} params.body             plain text
+ * @param {string} [params.emailType]      used as the throttle key
+ * @param {number} [params.throttleHours]  suppress if one was SENT this recently
+ * @returns {Promise<{success: boolean, skipped?: string, error?: string}>}
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+export async function sendOpsAlertEmail({
+  subject,
+  body,
+  emailType = "ops_alert",
+  throttleHours = 24,
+}) {
+  const to = process.env.ALERT_EMAIL || SUPPORT_EMAIL;
+
+  // Throttle first: never spend a send on something we would discard.
+  if (throttleHours > 0 && prisma?.emailLog) {
+    try {
+      const since = new Date(Date.now() - throttleHours * 3600 * 1000);
+      const recent = await prisma.emailLog.findFirst({
+        where: { emailType, status: "SENT", createdAt: { gte: since } },
+        orderBy: { createdAt: "desc" },
+      });
+      if (recent) {
+        return { success: false, skipped: `throttled; last sent ${recent.createdAt.toISOString()}` };
+      }
+    } catch (err) {
+      // A throttle lookup failure must not silence the alert itself.
+      console.warn("[OpsAlert] Throttle check failed, sending anyway:", err.message);
+    }
+  }
+
+  const logId = generateEmailLogId();
+  const transporter = getTransporter();
+
+  if (!transporter) {
+    console.error(`[OpsAlert] SMTP not configured; alert NOT delivered: ${subject}`);
+    await logEmailEvent({
+      id: logId,
+      shop: "internal",
+      emailType,
+      recipient: to,
+      subject,
+      status: "SKIPPED",
+      error: "SMTP credentials not configured",
+    });
+    return { success: false, error: "SMTP credentials not configured" };
+  }
+
+  try {
+    const info = await transporter.sendMail({
+      from: `"AI Instafeed Ops" <${process.env.SMTP_USER}>`,
+      to,
+      subject,
+      text: body,
+    });
+    await logEmailEvent({
+      id: logId,
+      shop: "internal",
+      emailType,
+      recipient: to,
+      subject,
+      status: "SENT",
+      messageId: info?.messageId || null,
+    });
+    return { success: true };
+  } catch (err) {
+    console.error("[OpsAlert] Send failed:", err.message);
+    await logEmailEvent({
+      id: logId,
+      shop: "internal",
+      emailType,
+      recipient: to,
+      subject,
+      status: "FAILED",
+      error: err.message,
+    });
+    return { success: false, error: err.message };
+  }
+}
