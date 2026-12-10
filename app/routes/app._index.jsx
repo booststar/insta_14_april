@@ -2179,6 +2179,23 @@ export default function Index() {
     (onboardingStep4Done ? 1 : 0) +
     (onboardingStep5Done ? 1 : 0);
 
+  // A finished step is just a line of text the merchant has already acted on,
+  // so it is hidden and the checklist shows only what is left. "Show
+  // completed" brings them back: hidden, not gone.
+  const [showCompletedSteps, setShowCompletedSteps] = useState(false);
+  const allStepsDone = onboardingCompletedCount === 5;
+  const stepDoneFlags = {
+    1: onboardingStep1Done,
+    2: onboardingStep2Done,
+    3: onboardingStep3Done,
+    4: onboardingStep4Done,
+    5: onboardingStep5Done,
+  };
+  const visibleSteps = [1, 2, 3, 4, 5].filter(
+    (n) => showCompletedSteps || !stepDoneFlags[n],
+  );
+  const isFirstVisibleStep = (n) => visibleSteps[0] === n;
+
   const [onboardingActiveStep, setOnboardingActiveStep] = useState(1);
   const [onboardingFaqOpen, setOnboardingFaqOpen] = useState(null);
 
@@ -3719,10 +3736,10 @@ export default function Index() {
               pill={
                 <>
                   <Pill
-                    tone={allTasksDone ? "success" : onboardingCompletedCount > 0 ? "neutral" : "warning"}
-                    icon={allTasksDone ? "check" : undefined}
+                    tone={allStepsDone ? "success" : onboardingCompletedCount > 0 ? "neutral" : "warning"}
+                    icon={allStepsDone ? "check" : undefined}
                   >
-                    {`${onboardingCompletedCount} of 5 complete`}
+                    {allStepsDone ? "All set" : `${5 - onboardingCompletedCount} of 5 left`}
                   </Pill>
                   {isConnected && (instaData?.username || config.instagramHandle) && (
                     <Pill tone="success" icon="instagram">
@@ -3732,31 +3749,65 @@ export default function Index() {
                 </>
               }
               actions={
-                <button
-                  type="button"
-                  style={linkButtonStyle}
-                  onClick={handleDismissOnboarding}
-                  aria-label="Hide onboarding checklist"
-                >
-                  Hide
-                </button>
+                <>
+                  {onboardingCompletedCount > 0 && (
+                    <button
+                      type="button"
+                      style={linkButtonStyle}
+                      aria-expanded={showCompletedSteps}
+                      onClick={() => setShowCompletedSteps((prev) => !prev)}
+                    >
+                      {showCompletedSteps
+                        ? "Hide completed"
+                        : `Show completed (${onboardingCompletedCount})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    style={linkButtonStyle}
+                    onClick={handleDismissOnboarding}
+                    aria-label="Hide onboarding checklist"
+                  >
+                    Hide
+                  </button>
+                </>
               }
             >
               {/* A slim bar above the rows: the pill already gives the count,
                   this gives the shape of it at a glance. */}
-              <div style={{ padding: "0 20px 14px" }}>
-                <ProgressBar
-                  progress={(onboardingCompletedCount / 5) * 100}
-                  tone={allTasksDone ? "success" : "highlight"}
-                  size="small"
-                />
-              </div>
+              {!allStepsDone && (
+                <div style={{ padding: "0 20px 14px" }}>
+                  <ProgressBar
+                    progress={(onboardingCompletedCount / 5) * 100}
+                    tone="highlight"
+                    size="small"
+                  />
+                </div>
+              )}
+
+              {/* Nothing left to do: one line in place of five rows. */}
+              {allStepsDone && !showCompletedSteps && (
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    padding: "2px 20px 16px",
+                    fontSize: 13,
+                    color: "#4a4a4a",
+                  }}
+                >
+                  <LineIcon name="check" size={14} />
+                  Setup is complete. Your feed is live on your storefront.
+                </div>
+              )}
 
               {/* Steps 2-5 are blocked until Instagram is connected, so they
                   show a padlock rather than a number: the marker says why the
                   button next to it is disabled. */}
+              {visibleSteps.includes(1) && (
               <StepRow
-                first
+                first={isFirstVisibleStep(1)}
                 step={1}
                 state={onboardingStep1Done ? "done" : "active"}
                 title="Connect Instagram"
@@ -3851,8 +3902,11 @@ export default function Index() {
                   </Banner>
                 ) : null}
               </StepRow>
+              )}
 
+              {visibleSteps.includes(2) && (
               <StepRow
+                first={isFirstVisibleStep(2)}
                 step={2}
                 state={!isConnected ? "locked" : onboardingStep2Done ? "done" : "active"}
                 title="Feed layout"
@@ -3883,8 +3937,11 @@ export default function Index() {
                   </button>
                 }
               />
+              )}
 
+              {visibleSteps.includes(3) && (
               <StepRow
+                first={isFirstVisibleStep(3)}
                 step={3}
                 state={!isConnected ? "locked" : onboardingStep3Done ? "done" : "active"}
                 title="Product tagging"
@@ -3905,8 +3962,11 @@ export default function Index() {
                   </button>
                 }
               />
+              )}
 
+              {visibleSteps.includes(4) && (
               <StepRow
+                first={isFirstVisibleStep(4)}
                 step={4}
                 state={!isConnected ? "locked" : onboardingStep4Done ? "done" : "active"}
                 title="Feed block"
@@ -3947,8 +4007,11 @@ export default function Index() {
                   </>
                 }
               />
+              )}
 
+              {visibleSteps.includes(5) && (
               <StepRow
+                first={isFirstVisibleStep(5)}
                 step={5}
                 state={!isConnected ? "locked" : onboardingStep5Done ? "done" : "active"}
                 title="App embed"
@@ -3985,6 +4048,7 @@ export default function Index() {
                   </>
                 }
               />
+              )}
             </DashCard>
           </div>
         )}
@@ -4001,7 +4065,7 @@ export default function Index() {
             checklist this becomes the persistent place embed status lives —
             which Shopify requires the app to surface — and the only route to
             the theme selector. */}
-        {!isSetupGuideVisible && (
+        {(!isSetupGuideVisible || allTasksDone) && (
         <div id="theme-status-card">
           <DashCard
             icon="bolt"
