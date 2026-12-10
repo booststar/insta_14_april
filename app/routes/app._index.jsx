@@ -3994,6 +3994,14 @@ export default function Index() {
             as one "Get set up" card with a row per requirement, rather than
             two side-by-side tiles: a row list makes the remaining work read
             top-to-bottom and keeps the action buttons in one column. */}
+        {/* Shown only when the Setup checklist is hidden. Steps 4 and 5 of
+            that checklist open the same theme URLs and call the same
+            handleVerifyEmbed as the two rows here, so while the checklist is
+            up this card only restates it. Once the merchant dismisses the
+            checklist this becomes the persistent place embed status lives —
+            which Shopify requires the app to surface — and the only route to
+            the theme selector. */}
+        {!isSetupGuideVisible && (
         <div id="theme-status-card">
           <DashCard
             icon="bolt"
@@ -4099,6 +4107,7 @@ export default function Index() {
             </div>
           </DashCard>
         </div>
+        )}
 
         {/* ── Shoppable Tags (Top Bar - Only when Connected) ── */}
         {isConnected && (
