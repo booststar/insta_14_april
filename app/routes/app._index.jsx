@@ -2216,24 +2216,50 @@ export default function Index() {
   const [isWizardMode, setIsWizardMode] = useState(!isAllSetupComplete);
   const [isWelcomeExpanded, setIsWelcomeExpanded] = useState(!allTasksDone);
   const [isOnboardingDismissed, setIsOnboardingDismissed] = useState(false);
-  const [isSetupGuideManuallyOpen, setIsSetupGuideManuallyOpen] = useState(true);
+
+  // Keyed by shop: localStorage is per-origin, and this app's origin is the
+  // same for every store a merchant installs it on, so an unkeyed flag would
+  // hide the checklist on store B because it was dismissed on store A.
+  const onboardingDismissedKey = `onboarding_widget_dismissed:${shop || "unknown"}`;
+
+  // Read on mount rather than in the useState initialiser: the server has no
+  // localStorage, so seeding state from it directly would render the checklist
+  // on the server and not on the client, which is a hydration mismatch. The
+  // cost is that a dismissed checklist flashes once before this runs.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (localStorage.getItem(onboardingDismissedKey) === "true") {
+        setIsOnboardingDismissed(true);
+      }
+    } catch {
+      // Private browsing and blocked storage both throw here. Falling back to
+      // showing the checklist is the harmless direction to fail in.
+    }
+  }, [onboardingDismissedKey]);
 
   // Show checklist by default unless explicitly dismissed by merchant
   const isSetupGuideVisible = !isOnboardingDismissed;
 
   const handleDismissOnboarding = () => {
     setIsOnboardingDismissed(true);
-    setIsSetupGuideManuallyOpen(false);
     if (typeof window !== "undefined") {
-      localStorage.setItem("onboarding_widget_dismissed", "true");
+      try {
+        localStorage.setItem(onboardingDismissedKey, "true");
+      } catch {
+        // Not persisting is survivable; the state change still applies.
+      }
     }
   };
 
   const handleRestoreOnboarding = () => {
     setIsOnboardingDismissed(false);
-    setIsSetupGuideManuallyOpen(true);
     if (typeof window !== "undefined") {
-      localStorage.removeItem("onboarding_widget_dismissed");
+      try {
+        localStorage.removeItem(onboardingDismissedKey);
+      } catch {
+        // Same as above.
+      }
     }
   };
 
