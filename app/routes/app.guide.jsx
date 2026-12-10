@@ -30,6 +30,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
 } from "@shopify/polaris-icons";
+import { keyActivates } from "../components/dashboardUI.jsx";
 
 export const loader = async ({ request }) => {
   const { session, admin } = await authenticate.admin(request);
@@ -156,7 +157,7 @@ export default function Guide() {
   const faqs = [
     {
       q: "Do I need an Instagram Professional/Business account?",
-      a: "Yes, Meta requires public Professional (Creator or Business) accounts for live API syncing. If you have a Personal account, switching to Creator takes 15 seconds for free: open Instagram → Settings → Account type and tools → Switch to Professional account. You can also preview and test layouts using sample lookbook posts anytime.",
+      a: "Yes, Meta requires public Professional (Creator or Business) accounts for live API syncing. If you have a Personal account, switching to Creator takes 15 seconds for free: open Instagram Settings, then Account type and tools, then Switch to Professional account. You can also preview and test layouts using sample lookbook posts anytime.",
     },
     {
       q: "Can I add the Instagram feed to multiple pages?",
@@ -281,7 +282,7 @@ export default function Guide() {
                     Our certified Shopify integration specialists can install, embed, and style your Instagram gallery for free in under 24 hours.
                   </Text>
                   <Button variant="primary" onClick={() => navigate("/app/support")}>
-                    Request Free Setup Expert →
+                    Request Free Setup Expert
                   </Button>
                 </BlockStack>
               </Card>
@@ -368,7 +369,7 @@ export default function Guide() {
                         </Text>
                       </div>
                       <Text variant="bodySm" tone="subdued" alignment="center">
-                        Head over to your Dashboard and click <strong>"Connect Instagram"</strong> to authorize live sync.
+                        Head over to your Dashboard and click <strong>&ldquo;Connect Instagram&rdquo;</strong> to authorize live sync.
                       </Text>
                     </BlockStack>
                   )}
@@ -493,7 +494,7 @@ export default function Guide() {
                                 borderRadius: "4px",
                               }}
                             >
-                              View →
+                              View
                             </span>
                           </div>
                         </div>
@@ -527,12 +528,12 @@ export default function Guide() {
                         </div>
                         <Box paddingBlockStart="200">
                           <Text variant="bodyXs" tone="subdued">
-                            Toggle ON in Shopify Theme Editor → App Embeds
+                            Toggle ON in Shopify Theme Editor, under App Embeds
                           </Text>
                         </Box>
                       </div>
                       <Text variant="bodySm" tone="subdued" alignment="center">
-                        Click <strong>"Open Theme App Embeds"</strong> above to ensure the app script is enabled in your active theme.
+                        Click <strong>&ldquo;Open Theme App Embeds&rdquo;</strong> above to ensure the app script is enabled in your active theme.
                       </Text>
                     </BlockStack>
                   )}
@@ -559,7 +560,7 @@ export default function Guide() {
                         Ready for Launch!
                       </Text>
                       <Text variant="bodyMd" tone="subdued" alignment="center">
-                        Add the <strong>"Instagram Feed"</strong> section to your theme pages, click <strong>Save</strong> in your Theme Editor, and your shoppable social storefront is live!
+                        Add the <strong>&ldquo;Instagram Feed&rdquo;</strong> section to your theme pages, click <strong>Save</strong> in your Theme Editor, and your shoppable social storefront is live!
                       </Text>
                       <ButtonGroup>
                         <Button variant="primary" onClick={() => navigate("/app")}>
@@ -581,7 +582,7 @@ export default function Guide() {
                   <ButtonGroup>
                     {activeStep < 5 ? (
                       <Button variant="primary" onClick={() => setActiveStep((prev) => prev + 1)}>
-                        Next Step →
+                        Next Step
                       </Button>
                     ) : (
                       <Button variant="primary" onClick={() => navigate("/app")}>
@@ -617,6 +618,9 @@ export default function Guide() {
                           borderColor="border"
                         >
                           <div
+                            role="button"
+                            tabIndex={0}
+                            onKeyDown={keyActivates}
                             onClick={() => toggleFaq(idx)}
                             style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center" }}
                           >

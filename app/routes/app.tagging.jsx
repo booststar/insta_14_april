@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
-import { useLoaderData, useFetcher, useBlocker } from "react-router";
+import { useLoaderData, useFetcher, useBlocker, useSearchParams } from "react-router";
 import { authenticate } from "../shopify.server";
 import { fetchShopConfig, fetchShopInstaData } from "../instagramApi.server";
 import { withRateLimit, trackApiResponse } from "../rateLimiter.server";
@@ -27,8 +27,8 @@ import {
   PlusIcon,
   DeleteIcon,
   CheckCircleIcon,
-  MagicIcon,
 } from "@shopify/polaris-icons";
+import { keyActivates } from "../components/dashboardUI.jsx";
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
@@ -184,6 +184,33 @@ export default function ProductTaggingPage() {
   const mediaList = useMemo(() => {
     return instaData?.media?.data || [];
   }, [instaData]);
+
+
+  // ── Deep link: /app/tagging?post=<id> opens that post's tagging modal ──
+  // The home page used to carry its own, smaller copy of this modal. It now
+  // links here instead, so there is one tagging implementation. The post id
+  // is matched against both `id` and `media_url`, mirroring how pins are
+  // keyed throughout the app.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedPostId = searchParams.get("post");
+
+  useEffect(() => {
+    if (!requestedPostId || mediaList.length === 0) return;
+    const match = mediaList.find(
+      (item) => item.id === requestedPostId || item.media_url === requestedPostId
+    );
+    if (match) setSelectedPost(match);
+    // Drop the param either way, so a reload or a manual close does not
+    // re-open the modal, and an unknown id does not stick in the URL.
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("post");
+        return next;
+      },
+      { replace: true, preventScrollReset: true }
+    );
+  }, [requestedPostId, mediaList, setSearchParams]);
 
   // Compute Smart Product Caption Match Suggestions
   const smartMatches = useMemo(() => {
@@ -491,7 +518,7 @@ export default function ProductTaggingPage() {
               loading: isSaving,
             }}
           >
-            <p>You have updated product tags. Click "Save Changes" to publish your changes live to your storefront.</p>
+            <p>You have updated product tags. Click &ldquo;Save Changes&rdquo; to publish your changes live to your storefront.</p>
           </Banner>
         )}
 
@@ -804,6 +831,9 @@ export default function ProductTaggingPage() {
                     >
                       {/* Media Thumbnail */}
                       <div
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={keyActivates}
                         style={{
                           position: "relative",
                           width: "52px",
@@ -848,6 +878,9 @@ export default function ProductTaggingPage() {
 
                       {/* Caption */}
                       <div
+                        role="button"
+                        tabIndex={0}
+                        onKeyDown={keyActivates}
                         style={{ minWidth: 0, cursor: "pointer" }}
                         onClick={() => handleOpenTaggingModal(post)}
                       >
@@ -1116,6 +1149,11 @@ export default function ProductTaggingPage() {
                         value={productSearchQuery}
                         onChange={(v) => setProductSearchQuery(v)}
                         prefix={<Icon source={SearchIcon} />}
+                        // The picker is opened by an explicit "Add Product" click and
+                        // exists only to search, so focusing the field is what the
+                        // merchant asked for: removing it costs an extra click per tag,
+                        // and the focus move is expected here rather than a surprise.
+                        // eslint-disable-next-line jsx-a11y/no-autofocus -- intentional, see above
                         autoFocus
                         autoComplete="off"
                       />
@@ -1131,7 +1169,7 @@ export default function ProductTaggingPage() {
                       >
                         {filteredPickerProducts.length === 0 ? (
                           <div style={{ padding: "12px", textAlign: "center", color: "#64748b", fontSize: "12px" }}>
-                            No products found matching "{productSearchQuery}"
+                            No products found matching &ldquo;{productSearchQuery}&rdquo;
                           </div>
                         ) : (
                           filteredPickerProducts.map((p) => {
@@ -1140,6 +1178,9 @@ export default function ProductTaggingPage() {
 
                             return (
                               <div
+                                role="button"
+                                tabIndex={0}
+                                onKeyDown={keyActivates}
                                 key={p.id}
                                 onClick={() => {
                                   if (!isAlreadyTagged) handleAddProductPin(p);
@@ -1231,7 +1272,7 @@ export default function ProductTaggingPage() {
                       }}
                     >
                       <Text variant="bodySm" tone="subdued">
-                        No products tagged on this post yet. Click "Add Product" to select from your store catalog.
+                        No products tagged on this post yet. Click &ldquo;Add Product&rdquo; to select from your store catalog.
                       </Text>
                     </div>
                   ) : (

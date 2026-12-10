@@ -78,97 +78,18 @@ export default function App() {
     <AppProvider embedded apiKey={apiKey}>
       <PolarisAppProvider i18n={enTranslations} linkComponent={CustomLink}>
         <NavMenu>
+          {/* Four items on purpose. Plans and Guide & Setup are not places a
+              merchant works — they are read once and left, so they live as rows
+              in the dashboard's Explore card instead of as peers of the editor.
+              Contact Support stays: it is the one thing a merchant hunts for
+              when something is wrong, and it should never be a scroll away. */}
           <Link to="/app" rel="home">Home</Link>
           <Link to="/app/tagging">Product Tagging</Link>
           <Link to="/app/analytics">Analytics</Link>
-          <Link to="/app/plans">Plans</Link>
-          <Link to="/app/guide">Guide & Setup</Link>
           <Link to="/app/support">Contact Support</Link>
           {isAppAdmin && <Link to="/app/emails">Email Tracker</Link>}
         </NavMenu>
         <Outlet />
-
-        {/* ── Secret Hidden Trigger: Bottom-Right Corner ── */}
-        <a
-          href="/app/emails"
-          title=""
-          style={{
-            position: "fixed",
-            bottom: "6px",
-            right: "6px",
-            width: "16px",
-            height: "16px",
-            borderRadius: "50%",
-            zIndex: 99999,
-            cursor: "default",
-            opacity: 0.12,
-            transition: "opacity 0.2s ease, transform 0.2s ease",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            textDecoration: "none",
-            userSelect: "none",
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.opacity = "0.75";
-            e.currentTarget.style.transform = "scale(1.3)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.opacity = "0.12";
-            e.currentTarget.style.transform = "scale(1)";
-          }}
-        >
-          <span
-            style={{
-              width: "5px",
-              height: "5px",
-              borderRadius: "50%",
-              backgroundColor: "#94a3b8",
-              display: "block",
-            }}
-          />
-        </a>
-
-        {/* ── Secret Hidden Trigger: Top-Right Corner ── */}
-        <a
-          href="/app/emails"
-          title=""
-          style={{
-            position: "fixed",
-            top: "6px",
-            right: "6px",
-            width: "16px",
-            height: "16px",
-            borderRadius: "50%",
-            zIndex: 99999,
-            cursor: "default",
-            opacity: 0.12,
-            transition: "opacity 0.2s ease, transform 0.2s ease",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            textDecoration: "none",
-            userSelect: "none",
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.opacity = "0.75";
-            e.currentTarget.style.transform = "scale(1.3)";
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.opacity = "0.12";
-            e.currentTarget.style.transform = "scale(1)";
-          }}
-        >
-          <span
-            style={{
-              width: "5px",
-              height: "5px",
-              borderRadius: "50%",
-              backgroundColor: "#94a3b8",
-              display: "block",
-            }}
-          />
-        </a>
       </PolarisAppProvider>
     </AppProvider>
   );

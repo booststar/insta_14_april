@@ -6,7 +6,12 @@ application_url = "https://insta14april-production.up.railway.app"
 embedded = true
 
 [build]
-automatically_update_urls_on_dev = true
+# MUST stay false. This is the PRODUCTION app config: client_id
+# 27bee79bfa6071d88605e515871d4a7d is the app live merchants have installed.
+# With this true, every `shopify app dev` run rewrites application_url AND the
+# [app_proxy] url in Shopify to a cloudflared tunnel, pointing live storefronts
+# at a laptop. Use a SEPARATE dev app for local work.
+automatically_update_urls_on_dev = false
 
 [webhooks]
 api_version = "2025-07"

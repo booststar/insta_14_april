@@ -36,27 +36,36 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 const FAQItem = ({ question, answer }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const panelId = `faq-${question.replace(/s+/g, "-")}`;
   return (
     <Box paddingBlock="200">
       <BlockStack gap="200">
-        <div
+        <button
+          type="button"
           onClick={() => setIsOpen(!isOpen)}
-          style={{ cursor: "pointer", display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%" }}
+          aria-expanded={isOpen}
+          aria-controls={panelId}
+          style={{
+            cursor: "pointer",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            width: "100%",
+            background: "none",
+            border: "none",
+            padding: 0,
+            textAlign: "left",
+            font: "inherit",
+          }}
         >
           <Text variant="bodyMd" fontWeight="semibold">
             {question}
           </Text>
-          <Button
-            variant="plain"
-            icon={isOpen ? ChevronUpIcon : ChevronDownIcon}
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsOpen(!isOpen);
-            }}
-            accessibilityLabel="Toggle FAQ"
-          />
-        </div>
-        <Collapsible open={isOpen} id={`faq-${question.replace(/\s+/g, "-")}`}>
+          <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}>
+            <Icon source={isOpen ? ChevronUpIcon : ChevronDownIcon} />
+          </span>
+        </button>
+        <Collapsible open={isOpen} id={panelId}>
           <Box paddingBlockStart="100" paddingBlockEnd="200">
             <Text variant="bodyMd" tone="subdued">
               {answer}
@@ -394,7 +403,7 @@ export default function Plans() {
                   Enjoying the app? Leave a review & claim AI perks!
                 </Text>
                 <Text variant="bodySm" tone="subdued">
-                  AI Instafeed is <strong>100% Free Forever</strong>. Leave a quick 5-star review and we'll send free <strong>App Credits</strong> + unlock VIP <strong>AI Smart Tagging & Auto-Detection</strong>!
+                  AI Instafeed is <strong>100% Free Forever</strong>. Leave a quick 5-star review and we&rsquo;ll send free <strong>App Credits</strong> + unlock VIP <strong>AI Smart Tagging & Auto-Detection</strong>!
                 </Text>
               </BlockStack>
 

@@ -35,33 +35,36 @@ import {
 // ─────────────────────────────────────────────────────────────────────────────
 const FAQItem = ({ question, answer }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const panelId = `faq-${question.replace(/s+/g, "-")}`;
   return (
     <Box paddingBlock="200">
       <BlockStack gap="200">
-        <div
+        <button
+          type="button"
           onClick={() => setIsOpen(!isOpen)}
+          aria-expanded={isOpen}
+          aria-controls={panelId}
           style={{
             cursor: "pointer",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
             width: "100%",
+            background: "none",
+            border: "none",
+            padding: 0,
+            textAlign: "left",
+            font: "inherit",
           }}
         >
           <Text variant="bodyMd" fontWeight="semibold">
             {question}
           </Text>
-          <Button
-            variant="plain"
-            icon={isOpen ? ChevronUpIcon : ChevronDownIcon}
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsOpen(!isOpen);
-            }}
-            accessibilityLabel="Toggle FAQ"
-          />
-        </div>
-        <Collapsible open={isOpen} id={`faq-${question.replace(/\s+/g, "-")}`}>
+          <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}>
+            <Icon source={isOpen ? ChevronUpIcon : ChevronDownIcon} />
+          </span>
+        </button>
+        <Collapsible open={isOpen} id={panelId}>
           <Box paddingBlockStart="100" paddingBlockEnd="200">
             <Text variant="bodyMd" tone="subdued">
               {answer}
@@ -231,7 +234,7 @@ export default function Support() {
                       Need a Design Consultation?
                     </Text>
                     <Text variant="bodySm" tone="subdued">
-                      Speak directly with our certified Shopify designers to match your Instagram gallery perfectly with your store's branding.
+                      Speak directly with our certified Shopify designers to match your Instagram gallery perfectly with your store&rsquo;s branding.
                     </Text>
                   </div>
                 </InlineStack>

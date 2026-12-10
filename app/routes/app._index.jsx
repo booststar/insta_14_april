@@ -4,13 +4,22 @@ import { useFetcher, useLoaderData, useNavigate, useSearchParams, useBlocker } f
 import { authenticate } from "../shopify.server";
 import { fetchShopConfig, fetchShopInstaData, fetchAllInstagramMedia, getFacebookAccessToken } from "../instagramApi.server";
 import { withRateLimit, trackApiResponse } from "../rateLimiter.server";
-import { invalidateResource, cacheGetOrSet, cacheStaleWhileRevalidate, getCache } from "../cache.server";
+import { invalidateResource, cacheGetOrSet, getCache } from "../cache.server";
 import { detectProductMatches } from "../utils/productMatcher";
+import { getCachedThemeEmbedStatus } from "../services/themeEmbed.server.js";
+import {
+  DEFAULT_CONFIG,
+  FEED_TYPOGRAPHY_PRESETS,
+  FEED_TEMPLATES,
+  MOCK_THUMBS,
+  getMergedConfig,
+  getInitialInstaData,
+  isPresetMatch,
+} from "../services/feedConfig.js";
 import { sendSupportEmail, sendSetupReminderEmail } from "../utils/email.server";
 import prisma from "../db.server.js";
 import {
   Page,
-  Layout,
   Card,
   Text,
   Badge,
@@ -29,14 +38,10 @@ import {
   ProgressBar,
   Modal,
   Icon,
-  SkeletonPage,
-  SkeletonBodyText,
-  SkeletonDisplayText,
   Spinner,
 } from "@shopify/polaris";
 import {
   XIcon,
-  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ChevronDownIcon,
@@ -44,25 +49,50 @@ import {
   HeartIcon,
   ChatIcon,
   StarIcon,
-  StoreIcon,
   DesktopIcon,
   MobileIcon,
   ViewIcon,
   ExternalIcon,
-  PlayIcon,
-  PlusIcon,
   CheckCircleIcon,
   EditIcon,
-  MagicIcon,
-  SettingsIcon,
-  EmailIcon,
   LockIcon,
-  RefreshIcon,
 } from "@shopify/polaris-icons";
+import {
+  CANVAS_BG,
+  DashCard,
+  DashRow,
+  Icon as LineIcon,
+  Pill,
+  StepRow,
+  cardStyle,
+  primaryButtonStyle,
+  secondaryButtonStyle,
+  linkButtonStyle,
+  keyActivates,
+} from "../components/dashboardUI.jsx";
+import { UnsavedChangesDialog } from "../components/UnsavedChangesDialog.jsx";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Renders plain text with any bare URLs turned into clickable links.
 // ─────────────────────────────────────────────────────────────────────────────
+/**
+ * Local fallback image for <img>/<video poster> when real media fails to load.
+ *
+ * These fallbacks used to point at picsum.photos, which meant a failed
+ * Instagram image triggered a request to an unrelated third-party CDN — and
+ * showed nothing at all if that CDN was also unavailable. A data URI cannot
+ * fail.
+ */
+const FALLBACK_IMG =
+  "data:image/svg+xml;utf8," +
+  "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='800'>" +
+  "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+  "<stop offset='0' stop-color='%236366f1'/>" +
+  "<stop offset='1' stop-color='%23a855f7'/>" +
+  "</linearGradient></defs>" +
+  "<rect width='800' height='800' fill='url(%23g)'/>" +
+  "</svg>";
+
 const linkifyText = (text) => {
   const parts = String(text).split(/(https?:\/\/[^\s]+)/g);
   return parts.map((part, i) =>
@@ -109,227 +139,6 @@ const CarouselMediaIcon = () => (
     <path fill="#FFFFFF" fillRule="evenodd" clipRule="evenodd" d="M2 5.4A3.4 3.4 0 0 1 5.4 2h10.2A3.4 3.4 0 0 1 19 5.4v5.482l-1.91-1.25a4.037 4.037 0 0 0-4.767.253L7.87 13.528a2.763 2.763 0 0 1-3.262.173L2 11.994V5.4Zm14.392 5.299L19 12.406V15.6a3.4 3.4 0 0 1-3.4 3.4H5.4A3.4 3.4 0 0 1 2 15.6v-2.082l1.91 1.25a4.038 4.038 0 0 0 4.767-.253l4.453-3.643a2.763 2.763 0 0 1 3.262-.173ZM7.525 9.65a2.125 2.125 0 1 0 0-4.25 2.125 2.125 0 0 0 0 4.25Z"/>
   </svg>
 );
-
-// ─────────────────────────────────────────────────────────────────────────────
-// CACHED THEME EMBED & SECTION VERIFIER (LIVE THEME AUTO-RESOLUTION)
-// ─────────────────────────────────────────────────────────────────────────────
-async function getCachedThemeEmbedStatus(shop, themeId, accessToken, clientId, forceFresh = false) {
-  if (!accessToken) {
-    return { dynamicAppEmbedEnabled: false, dynamicSections: { grid: false }, detectedExtensionUuid: null };
-  }
-
-  const performCheck = async () => {
-    let resolvedThemeId = themeId;
-    const apiVersion = "2024-01";
-    const extUuid = "eeecd3e9-ddb8-f1f8-6e66-ef13a12c0780e5eb934b";
-
-    // 1. Resolve numeric theme ID if missing or "current"
-    if (!resolvedThemeId || resolvedThemeId === "current") {
-      try {
-        const themesUrl = `https://${shop}/admin/api/${apiVersion}/themes.json`;
-        const themesRes = await fetch(themesUrl, {
-          headers: { "X-Shopify-Access-Token": accessToken },
-        }).then((r) => r.json());
-        const liveTheme = themesRes.themes?.find((t) => t.role === "main") || themesRes.themes?.[0];
-        if (liveTheme) {
-          resolvedThemeId = String(liveTheme.id);
-        }
-      } catch (e) {
-        console.warn("[ThemeEmbed] Failed to resolve live theme ID:", e.message);
-      }
-    }
-
-    if (!resolvedThemeId || resolvedThemeId === "current") {
-      return { dynamicAppEmbedEnabled: false, dynamicSections: { grid: false }, detectedExtensionUuid: null };
-    }
-
-    let dynamicAppEmbedEnabled = false;
-    let dynamicSections = {
-      grid: false,
-      homepage: false,
-      product: false,
-      page: false,
-      collection: false,
-    };
-    let detectedExtensionUuid = null;
-
-    try {
-      const assetKeys = [
-        "config/settings_data.json",
-        "templates/index.json",
-        "templates/product.json",
-        "templates/page.json",
-        "templates/collection.json",
-      ];
-
-      const assetPromises = assetKeys.map((key) => {
-        const url = `https://${shop}/admin/api/${apiVersion}/themes/${resolvedThemeId}/assets.json?asset[key]=${encodeURIComponent(key)}`;
-        return fetch(url, {
-          headers: {
-            "X-Shopify-Access-Token": accessToken,
-            "Content-Type": "application/json",
-          },
-        })
-          .then((res) => res.json())
-          .catch(() => null);
-      });
-
-      const [settingsData, indexData, productData, pageData, collectionData] = await Promise.all(assetPromises);
-
-      // ── A. Check App Embed in settings_data.json ──
-      if (settingsData?.asset?.value) {
-        try {
-          const parsedSettings = JSON.parse(settingsData.asset.value);
-          // Only inspect active theme configuration in current.blocks (and legacy current.app_embeds)
-          // Presets must NEVER be inspected as they contain inactive theme defaults
-          const activeBlocks = {
-            ...(parsedSettings.current?.blocks || {}),
-            ...(parsedSettings.current?.app_embeds || {}),
-          };
-
-          const matchingEmbedBlocks = [];
-          for (const b of Object.values(activeBlocks)) {
-            if (!b || !b.type) continue;
-            const type = String(b.type).toLowerCase();
-            const isInstafeed =
-              type.includes("ai-instafeed") ||
-              type.includes("ai_instafeed") ||
-              type.includes("instafeed") ||
-              (clientId && type.includes(clientId.toLowerCase())) ||
-              type.includes(extUuid.toLowerCase()) ||
-              type.includes("019d9e97");
-
-            const isAppEmbed = type.includes("app-embed") || type.includes("app_embed");
-
-            if (isInstafeed && isAppEmbed) {
-              matchingEmbedBlocks.push(b);
-              const parts = b.type.split("/");
-              const lastPart = parts[parts.length - 1];
-              if (lastPart && lastPart.length > 8) {
-                detectedExtensionUuid = lastPart;
-              }
-            }
-          }
-
-          if (matchingEmbedBlocks.length > 0) {
-            // An app embed is enabled ONLY if at least one matching block in current.blocks is not disabled
-            dynamicAppEmbedEnabled = matchingEmbedBlocks.some(
-              (b) => b.disabled !== true && b.disabled !== "true"
-            );
-          } else {
-            dynamicAppEmbedEnabled = false;
-          }
-        } catch (e) {
-          console.warn("[ThemeEmbed] Failed to parse settings_data.json:", e.message);
-        }
-      }
-
-      // ── B. Check Feed Grid Section & App Blocks in Templates ──
-      const templateEntries = [
-        { key: "homepage", label: "Home page", data: indexData },
-        { key: "product", label: "Product pages", data: productData },
-        { key: "page", label: "Custom pages", data: pageData },
-        { key: "collection", label: "Collection pages", data: collectionData },
-      ];
-      for (const { key, data: t } of templateEntries) {
-        if (!t?.asset?.value) continue;
-        try {
-          const parsedTemplate = JSON.parse(t.asset.value);
-          if (parsedTemplate.sections) {
-            for (const sectionObj of Object.values(parsedTemplate.sections)) {
-              if (sectionObj.disabled === true || sectionObj.disabled === "true") continue;
-
-              const secType = String(sectionObj.type || "").toLowerCase();
-              const isInstaSec =
-                (secType.includes("instafeed") ||
-                  secType.includes("ai-instafeed") ||
-                  secType.includes("ai_instafeed") ||
-                  (clientId && secType.includes(clientId.toLowerCase())) ||
-                  secType.includes(extUuid.toLowerCase()) ||
-                  (detectedExtensionUuid && secType.includes(detectedExtensionUuid.toLowerCase()))) &&
-                secType.includes("feed-grid");
-
-              if (isInstaSec) {
-                dynamicSections.grid = true;
-                dynamicSections[key] = true;
-              }
-
-              if (sectionObj.blocks) {
-                for (const blockObj of Object.values(sectionObj.blocks)) {
-                  if (blockObj.disabled === true || blockObj.disabled === "true") continue;
-                  const blkType = String(blockObj.type || "").toLowerCase();
-                  const isInstaBlk =
-                    (blkType.includes("instafeed") ||
-                      blkType.includes("ai-instafeed") ||
-                      blkType.includes("ai_instafeed") ||
-                      (clientId && blkType.includes(clientId.toLowerCase())) ||
-                      blkType.includes(extUuid.toLowerCase()) ||
-                      (detectedExtensionUuid && blkType.includes(detectedExtensionUuid.toLowerCase()))) &&
-                    blkType.includes("feed-grid");
-
-                  if (isInstaBlk) {
-                    dynamicSections.grid = true;
-                    dynamicSections[key] = true;
-                  }
-                }
-              }
-            }
-          }
-        } catch (err) {
-          console.warn("[ThemeEmbed] Failed to parse template JSON:", err.message);
-        }
-      }
-    } catch (e) {
-      console.warn("[ThemeEmbed] Theme asset verification failed:", e.message);
-    }
-
-    const activeBlockLocations = [];
-    if (dynamicSections.homepage) activeBlockLocations.push("Home page");
-    if (dynamicSections.product) activeBlockLocations.push("Product pages");
-    if (dynamicSections.page) activeBlockLocations.push("Custom pages");
-    if (dynamicSections.collection) activeBlockLocations.push("Collection pages");
-
-    return {
-      dynamicAppEmbedEnabled,
-      dynamicSections,
-      dynamicSectionActive: !!dynamicSections.grid,
-      activeBlockLocations,
-      detectedExtensionUuid,
-      themeId: resolvedThemeId,
-      appEmbed: {
-        name: "Instafeed Activation",
-        handle: "app-embed",
-        type: "Theme App Embed",
-        enabled: dynamicAppEmbedEnabled,
-        status: dynamicAppEmbedEnabled ? "enabled" : "disabled",
-      },
-      appBlock: {
-        name: "Instafeed: Feed Grid",
-        handle: "feed-grid",
-        type: "Theme App Block",
-        active: !!dynamicSections.grid,
-        status: dynamicSections.grid ? "active" : "inactive",
-        locations: activeBlockLocations,
-      },
-    };
-  };
-
-  const cacheKey = `theme_embed_status:${shop}:${themeId}`;
-  if (forceFresh) {
-    const freshResult = await performCheck();
-    try {
-      const cache = await getCache();
-      await cache.set(cacheKey, freshResult, 600);
-      if (freshResult.themeId && freshResult.themeId !== themeId) {
-        await cache.set(`theme_embed_status:${shop}:${freshResult.themeId}`, freshResult, 600);
-      }
-    } catch (e) {}
-    return freshResult;
-  }
-
-  const cached = await cacheStaleWhileRevalidate(cacheKey, performCheck, 600, 120);
-  return cached || (await performCheck());
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LOADER
@@ -606,7 +415,7 @@ export const action = async ({ request }) => {
         message: isEmbedOk && isSectionOk
           ? "Theme verified! Both the 'Instafeed Activation' app embed and 'Instafeed: Feed Grid' app block are active."
           : isSectionOk && !isEmbedOk
-          ? "App block is active, but the 'Instafeed Activation' app embed is turned OFF. Please turn it ON in Theme Editor → App Embeds."
+          ? "App block is active, but the 'Instafeed Activation' app embed is turned OFF. Please turn it ON in Theme Editor, under App Embeds."
           : !isSectionOk && isEmbedOk
           ? "App embed is enabled, but the 'Instafeed: Feed Grid' app block has not been added yet. Please add it to your theme."
           : "Not detected yet. Make sure you clicked Save in the Theme Editor top right corner, then wait a few seconds and click Verify again.",
@@ -782,573 +591,6 @@ export const action = async ({ request }) => {
     return { error: error.message || "Failed to fetch Instagram data" };
   }
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// DEFAULT CONFIG & PRESETS
-// ─────────────────────────────────────────────────────────────────────────────
-const DEFAULT_CONFIG = {
-  appliedTemplateId: "grid-profile",
-  instagramHandle: "",
-  aiCommentModeration: false,
-  appSetup: { mainExt: false, sectionExt: false },
-  postFeed: {
-    header: true,
-    metrics: true,
-    load: false,
-    carousel: false,
-    layoutMode: "grid",
-    marqueeSpeed: 32,
-    autoplay: true,
-    modalSound: false,
-    modalNavigation: true,
-    heading: "Welcome To @account",
-    subheading: "Follow our journey · Fresh drops & store updates every week",
-    typography: {
-      heading: { size: 18, weight: "800", color: "#111827" },
-      subheading: { size: 12, weight: "500", color: "#6b7280" },
-    },
-    alignment: "left",
-    desktopColumns: 4,
-    mobileColumns: 2,
-    desktopLimit: 8,
-    mobileLimit: 4,
-    gap: 8,
-    aspectRatio: "1/1",
-    removeWatermark: false,
-    showInstagramIcon: true,
-    showFollowButton: true,
-    followButtonPosition: "header",
-    hiddenPostIds: [],
-    paddingTop: 16,
-    paddingBottom: 16,
-    mediaTypeFilter: "all",
-    sortBy: "latest",
-    shoppablePins: true,
-  },
-  taggedProducts: {},
-  stories: {
-    enable: false,
-    promoEnable: true,
-    promoLabel: "Get 10% Off",
-    promoDesc: "Take a screenshot of a product you wish to buy and tag us on Instagram for a 10% discount code!",
-    showLabels: false,
-    carousel: true,
-    autoplay: true,
-    alignment: "center",
-    showHeader: true,
-    heading: "SHOP OUR INSTAGRAM",
-    subheading: "Tag us @account to get featured in our gallery!",
-    typography: {
-      heading: { size: 28, weight: "800", color: "#000" },
-      subheading: { size: 14, weight: "400", color: "#666" },
-    },
-    animateImages: false,
-    activeRing: false,
-    pulseRing: false,
-    ringColor: "#e1306c",
-    showNavigation: true,
-    paddingTop: 24,
-    paddingBottom: 24,
-    openPopup: true,
-    removeWatermark: false,
-    showFollowButton: false,
-    mediaTypeFilter: "images",
-    sortBy: "latest",
-  },
-};
-
-const FEED_TYPOGRAPHY_PRESETS = [
-  {
-    name: "Modern Shoppable",
-    desc: "Default bold look with shop instructions.",
-    textHeading: "SHOP OUR INSTAGRAM",
-    textSubheading: "Click on any post to shop the look instantly.",
-    heading: { size: 24, weight: "800", color: "#1a1a1a" },
-    subheading: { size: 14, weight: "500", color: "#4b5563" },
-  },
-  {
-    name: "Social Proof",
-    desc: "Clean customer showcase and lifestyle focus.",
-    textHeading: "AS SEEN ON SOCIAL",
-    textSubheading: "See how our community styles their favorite pieces.",
-    heading: { size: 24, weight: "800", color: "#111827" },
-    subheading: { size: 13, weight: "400", color: "#6b7280" },
-  },
-  {
-    name: "Community Feed",
-    desc: "Encouraging tagging and sharing.",
-    textHeading: "JOIN THE COMMUNITY",
-    textSubheading: "Tag us on Instagram to be featured on our page!",
-    heading: { size: 22, weight: "800", color: "#0f172a" },
-    subheading: { size: 13, weight: "500", color: "#475569" },
-  },
-  {
-    name: "Minimalist Style",
-    desc: "Subtle headings for clean design aesthetics.",
-    textHeading: "Insta Gallery",
-    textSubheading: "Curated moments from our daily feed.",
-    heading: { size: 18, weight: "600", color: "#374151" },
-    subheading: { size: 12, weight: "400", color: "#9ca3af" },
-  },
-  {
-    name: "Luxury Lookbook",
-    desc: "Sophisticated editorial serif vibe.",
-    textHeading: "THE LOOKBOOK",
-    textSubheading: "A visual journal of modern luxury and craftsmanship.",
-    heading: { size: 28, weight: "800", color: "#000000" },
-    subheading: { size: 15, weight: "400", color: "#1f2937" },
-  },
-  {
-    name: "Vibrant Brand",
-    desc: "Vivid Instagram-themed pink highlights.",
-    textHeading: "FOLLOW US ON INSTAGRAM",
-    textSubheading: "Get daily inspiration, updates, and behind-the-scenes access.",
-    heading: { size: 24, weight: "800", color: "#e1306c" },
-    subheading: { size: 13, weight: "500", color: "#c13584" },
-  },
-];
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SSR & HYDRATION HELPER FUNCTIONS
-// ─────────────────────────────────────────────────────────────────────────────
-function getMergedConfig(rawConfig) {
-  let loadedConfig = null;
-  if (rawConfig) {
-    try {
-      loadedConfig = typeof rawConfig === "string" ? JSON.parse(rawConfig) : rawConfig;
-    } catch (e) {}
-  }
-  return {
-    ...DEFAULT_CONFIG,
-    ...loadedConfig,
-    postFeed: {
-      ...DEFAULT_CONFIG.postFeed,
-      ...(loadedConfig?.postFeed || {}),
-      typography: {
-        ...DEFAULT_CONFIG.postFeed.typography,
-        ...(loadedConfig?.postFeed?.typography || {}),
-        heading: {
-          ...DEFAULT_CONFIG.postFeed.typography.heading,
-          ...(loadedConfig?.postFeed?.typography?.heading || {}),
-        },
-        subheading: {
-          ...DEFAULT_CONFIG.postFeed.typography.subheading,
-          ...(loadedConfig?.postFeed?.typography?.subheading || {}),
-        },
-      },
-    },
-    stories: {
-      ...DEFAULT_CONFIG.stories,
-      ...(loadedConfig?.stories || {}),
-      typography: {
-        ...DEFAULT_CONFIG.stories.typography,
-        ...(loadedConfig?.stories?.typography || {}),
-        heading: {
-          ...DEFAULT_CONFIG.stories.typography.heading,
-          ...(loadedConfig?.stories?.typography?.heading || {}),
-        },
-        subheading: {
-          ...DEFAULT_CONFIG.stories.typography.subheading,
-          ...(loadedConfig?.stories?.typography?.subheading || {}),
-        },
-      },
-    },
-  };
-}
-
-function getInitialInstaData(rawInsta) {
-  if (!rawInsta) return null;
-  try {
-    return typeof rawInsta === "string" ? JSON.parse(rawInsta) : rawInsta;
-  } catch (e) {
-    return null;
-  }
-}
-
-const isPresetMatch = (currentConfigSection, preset) => {
-  if (!currentConfigSection || !currentConfigSection.typography) return false;
-  const typo = currentConfigSection.typography;
-  const checkColor = (c1, c2) => String(c1 || "").trim().toLowerCase() === String(c2 || "").trim().toLowerCase();
-  return (
-    String(currentConfigSection.heading || "").trim() === String(preset.textHeading || "").trim() &&
-    String(currentConfigSection.subheading || "").trim() === String(preset.textSubheading || "").trim() &&
-    Number(typo.heading.size) === Number(preset.heading.size) &&
-    String(typo.heading.weight) === String(preset.heading.weight) &&
-    checkColor(typo.heading.color, preset.heading.color) &&
-    Number(typo.subheading.size) === Number(preset.subheading.size) &&
-    String(typo.subheading.weight) === String(preset.subheading.weight) &&
-    checkColor(typo.subheading.color, preset.subheading.color)
-  );
-};
-
-// ─────────────────────────────────────────────────────────────────────────────
-// READY-TO-USE DESIGN TEMPLATES LIBRARY
-// ─────────────────────────────────────────────────────────────────────────────
-const MOCK_THUMBS = [
-  "https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?w=300&h=300&fit=crop",
-  "https://images.unsplash.com/photo-1556760544-74068565f05c?w=300&h=300&fit=crop",
-  "https://images.unsplash.com/photo-1512290900672-1f48ba635c40?w=300&h=300&fit=crop",
-  "https://images.unsplash.com/photo-1540555700478-4be289fbecef?w=300&h=300&fit=crop",
-  "https://images.unsplash.com/photo-1570172619644-dfd03ed5d881?w=300&h=300&fit=crop",
-  "https://images.unsplash.com/photo-1515377905703-c4788e51af15?w=300&h=300&fit=crop",
-];
-
-const FEED_TEMPLATES = [
-  // ── Tier 1: Clean Essentials ───────────────────────────────────────────────
-  {
-    id: "grid-layout",
-    name: "Grid layout",
-    desc: "Symmetrical clean grid with uniform rows and columns.",
-    type: "grid",
-    config: {
-      postFeed: {
-        layoutMode: "grid",
-        carousel: false,
-        header: true,
-        heading: "Shop Our Instagram",
-        subheading: "Click on any photo to instantly shop the look",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 4,
-        gap: 8,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: { enable: false },
-    },
-  },
-  {
-    id: "slider-layout",
-    name: "Slider layout",
-    desc: "Smooth sliding carousel with modern navigation arrows.",
-    type: "carousel",
-    config: {
-      postFeed: {
-        layoutMode: "carousel",
-        carousel: true,
-        header: true,
-        heading: "Swipe Through Our Feed",
-        subheading: "Scroll through our newest community posts & tagged looks",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 6,
-        gap: 8,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: { enable: false },
-    },
-  },
-  {
-    id: "highlight-eurus",
-    name: "Highlight Eurus layout",
-    desc: "1 large hero post on the left with 4 square tiles on the right.",
-    type: "highlight",
-    config: {
-      postFeed: {
-        layoutMode: "highlight",
-        carousel: false,
-        header: true,
-        heading: "Shop The Highlights",
-        subheading: "Hand-picked favorites and top trending styles this week",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 5,
-        mobileLimit: 5,
-        gap: 6,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: { enable: false },
-    },
-  },
-
-  // ── Tier 2: Profile Header Designs ─────────────────────────────────────────
-  {
-    id: "grid-profile",
-    name: "Grid with profile layout",
-    desc: "Profile header banner paired with a clean symmetrical grid.",
-    type: "grid",
-    config: {
-      postFeed: {
-        layoutMode: "grid",
-        carousel: false,
-        header: true,
-        heading: "Welcome To @account",
-        subheading: "Follow our journey · Fresh drops & store updates every week",
-        alignment: "left",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 4,
-        gap: 8,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "header",
-      },
-      stories: { enable: false },
-    },
-  },
-  {
-    id: "slider-profile",
-    name: "Slider with profile layout",
-    desc: "Profile header banner paired with an auto-sliding carousel.",
-    type: "carousel",
-    config: {
-      postFeed: {
-        layoutMode: "carousel",
-        carousel: true,
-        header: true,
-        heading: "Connect With @account",
-        subheading: "Join our community · Swipe through our daily moments",
-        alignment: "left",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 6,
-        gap: 8,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "header",
-      },
-      stories: { enable: false },
-    },
-  },
-  {
-    id: "highlight-profile",
-    name: "Highlight with profile layout",
-    desc: "Instagram profile header banner with 2x2 highlight grid.",
-    type: "highlight",
-    config: {
-      postFeed: {
-        layoutMode: "highlight",
-        carousel: false,
-        header: true,
-        heading: "Follow @account",
-        subheading: "Official Instagram · Discover our weekly featured story",
-        alignment: "left",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 5,
-        mobileLimit: 5,
-        gap: 6,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "header",
-      },
-      stories: { enable: false },
-    },
-  },
-
-  // ── Tier 3: Full Feature Layouts with Stories ──────────────────────────────
-  {
-    id: "grid-full",
-    name: "Grid layout with full features",
-    desc: "Circular story highlights with complete shoppable grid & product tags.",
-    type: "grid",
-    config: {
-      postFeed: {
-        layoutMode: "grid",
-        carousel: false,
-        header: true,
-        heading: "As Seen On Social",
-        subheading: "Browse our highlights & shop complete customer styles",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 4,
-        gap: 8,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: {
-        enable: true,
-        promoEnable: true,
-        promoLabel: "New Drop",
-        activeRing: true,
-        ringColor: "#833ab4",
-        showLabels: false,
-      },
-    },
-  },
-  {
-    id: "slider-full",
-    name: "Slider layout with full features",
-    desc: "Story highlights circles on top with horizontal carousel slider below.",
-    type: "carousel",
-    config: {
-      postFeed: {
-        layoutMode: "carousel",
-        carousel: true,
-        header: true,
-        heading: "Explore Stories & Looks",
-        subheading: "Watch daily highlights and swipe through customer favorites",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 6,
-        gap: 8,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "videos",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: {
-        enable: true,
-        promoEnable: true,
-        promoLabel: "10% Off",
-        activeRing: true,
-        ringColor: "#e1306c",
-        showLabels: false,
-      },
-    },
-  },
-  {
-    id: "highlight-full",
-    name: "Highlight layout with full features",
-    desc: "Story highlights bar, 2x2 highlight grid, hover metrics & follow button.",
-    type: "highlight",
-    config: {
-      postFeed: {
-        layoutMode: "highlight",
-        carousel: false,
-        header: true,
-        heading: "Featured Stories & Highlights",
-        subheading: "Tap highlights above to explore deals, reviews & new arrivals",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 5,
-        mobileLimit: 5,
-        gap: 6,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "videos",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: {
-        enable: true,
-        promoEnable: true,
-        promoLabel: "Special Offer",
-        activeRing: true,
-        ringColor: "#e1306c",
-        showLabels: false,
-      },
-    },
-  },
-
-  // ── Tier 4: Trending & Creative Formats ────────────────────────────────────
-  {
-    id: "reels-wall",
-    name: "Reels video wall layout",
-    desc: "9:16 vertical video reel showcase with auto-looping clips.",
-    type: "reels",
-    config: {
-      postFeed: {
-        layoutMode: "reels",
-        carousel: true,
-        header: true,
-        heading: "Watch Our Reels",
-        subheading: "Click any reel to watch with sound and shop featured items",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 4,
-        gap: 8,
-        aspectRatio: "9/16",
-        metrics: true,
-        mediaTypeFilter: "videos",
-        autoplay: true,
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: { enable: false },
-    },
-  },
-  {
-    id: "masonry-lookbook",
-    name: "Masonry Lookbook layout",
-    desc: "Dynamic Pinterest-style staggered waterfall columns.",
-    type: "masonry",
-    config: {
-      postFeed: {
-        layoutMode: "masonry",
-        carousel: false,
-        header: true,
-        heading: "Our Visual Lookbook",
-        subheading: "Get inspired by community aesthetics, fit checks & styling ideas",
-        alignment: "center",
-        desktopColumns: 4,
-        mobileColumns: 2,
-        desktopLimit: 8,
-        mobileLimit: 4,
-        gap: 8,
-        aspectRatio: "auto",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: true,
-        followButtonPosition: "bottom",
-      },
-      stories: { enable: false },
-    },
-  },
-  {
-    id: "marquee-ticker",
-    name: "Marquee ticker layout",
-    desc: "Continuous infinite auto-scrolling social ticker ribbon.",
-    type: "marquee",
-    config: {
-      postFeed: {
-        layoutMode: "marquee",
-        carousel: false,
-        header: true,
-        heading: "Live From Instagram",
-        subheading: "Real-time feed streaming directly from our social feed",
-        alignment: "center",
-        desktopColumns: 6,
-        mobileColumns: 3,
-        desktopLimit: 12,
-        mobileLimit: 6,
-        gap: 8,
-        marqueeSpeed: 30,
-        aspectRatio: "1/1",
-        metrics: true,
-        mediaTypeFilter: "all",
-        showFollowButton: false,
-        followButtonPosition: "bottom",
-      },
-      stories: { enable: false },
-    },
-  },
-];
 
 function TemplateMockupThumbnail({ template }) {
   const t = template;
@@ -1669,29 +911,6 @@ function TemplateMockupThumbnail({ template }) {
   );
 }
 
-function TemplateCard({ template, onApply, onPreview }) {
-  return (
-    <Card padding="300">
-      <BlockStack gap="200">
-        <TemplateMockupThumbnail template={template} />
-        <div style={{ minHeight: "36px" }}>
-          <Text variant="bodySm" fontWeight="bold" as="h4">
-            {template.name}
-          </Text>
-        </div>
-        <InlineStack align="space-between" blockAlign="center">
-          <Button size="slim" onClick={() => onApply(template)}>
-            Try it now
-          </Button>
-          <Button size="slim" variant="plain" onClick={() => onPreview(template)}>
-            Preview
-          </Button>
-        </InlineStack>
-      </BlockStack>
-    </Card>
-  );
-}
-
 function LayoutStyleIcon({ type, active }) {
   const primaryColor = active ? "#1e293b" : "#64748b";
   const fillColor = active ? "#3b82f6" : "#cbd5e1";
@@ -1774,15 +993,12 @@ function UnifiedConfigurator({
   onAutoDetect,
   totalSuggestionsCount,
   onApproveAllHighConfidence,
-  showStorySection,
   totalPostsCount,
   shopify,
   navigate,
   onApplyTemplate,
   handleSaveConfig,
   isSaving,
-  hasUnsavedChanges,
-  setIsSetupModalOpen,
   onCloseEditor,
 }) {
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -1885,6 +1101,9 @@ function UnifiedConfigurator({
               const isMatching = isTemplateMatch(template);
               return (
                 <div
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={keyActivates}
                   key={template.id}
                   onClick={() => onApplyTemplate(template)}
                   style={{
@@ -1936,22 +1155,31 @@ function UnifiedConfigurator({
       {/* ── Optional Customization Accordion ── */}
       <Card>
         <BlockStack gap="300">
-          <InlineStack align="space-between" blockAlign="center">
-            <div
-              onClick={() => setIsCustomizingExpanded(!isCustomizingExpanded)}
-              style={{ cursor: "pointer", flex: 1 }}
-            >
-              <Text variant="headingSm" as="h3" fontWeight="bold">
-                Customize Design
-              </Text>
-            </div>
-            <Button
-              variant="plain"
-              icon={isCustomizingExpanded ? ChevronUpIcon : ChevronDownIcon}
-              onClick={() => setIsCustomizingExpanded(!isCustomizingExpanded)}
-              accessibilityLabel="Toggle customizer accordion"
-            />
-          </InlineStack>
+          <button
+            type="button"
+            onClick={() => setIsCustomizingExpanded(!isCustomizingExpanded)}
+            aria-expanded={isCustomizingExpanded}
+            aria-controls="unified-customizer-collapsible"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              width: "100%",
+              background: "none",
+              border: "none",
+              padding: 0,
+              cursor: "pointer",
+              font: "inherit",
+              textAlign: "left",
+            }}
+          >
+            <Text variant="headingSm" as="h3" fontWeight="bold">
+              Customize Design
+            </Text>
+            <span aria-hidden="true" style={{ display: "flex", flexShrink: 0 }}>
+              <Icon source={isCustomizingExpanded ? ChevronUpIcon : ChevronDownIcon} />
+            </span>
+          </button>
 
           <Collapsible open={isCustomizingExpanded} id="unified-customizer-collapsible">
             <div style={{ paddingTop: "12px", display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -2110,7 +1338,10 @@ function UnifiedConfigurator({
                                     desktopLimit: nextLimit,
                                   },
                                 }));
-                                setHasUnsavedChanges(true);
+                                // hasUnsavedChanges is set reactively by the
+                                // dirty-tracking effect in Index() whenever
+                                // config changes; this component never
+                                // received the setter, so calling it here threw.
                               }}
                             />
                             <Select
@@ -2132,7 +1363,7 @@ function UnifiedConfigurator({
                                     mobileLimit: nextLimit,
                                   },
                                 }));
-                                setHasUnsavedChanges(true);
+                                // See the note above: set reactively, not here.
                               }}
                             />
                           </div>
@@ -2309,6 +1540,9 @@ function UnifiedConfigurator({
                             <div style={{ display: "flex", gap: "8px", marginTop: "6px" }}>
                               {["#e1306c", "#833ab4", "#405de6", "#fd1d1d", "#fcb045", "#10b981", "#000000"].map((c) => (
                                 <div
+                                  role="button"
+                                  tabIndex={0}
+                                  onKeyDown={keyActivates}
                                   key={c}
                                   onClick={() => updateConfig("stories", "ringColor", c)}
                                   style={{
@@ -2374,7 +1608,7 @@ function UnifiedConfigurator({
                           onClick={() => {
                             if (!isConnected) {
                               shopify?.toast?.show("Please connect your Instagram account first to tag products", { isError: true });
-                              if (setIsSetupModalOpen) setIsSetupModalOpen(true);
+                              navigate("/app/guide");
                               return;
                             }
                             setIsTagMode(!isTagMode);
@@ -2395,7 +1629,7 @@ function UnifiedConfigurator({
                           onClick={() => {
                             if (!isConnected) {
                               shopify?.toast?.show("Please connect your Instagram account first to hide posts", { isError: true });
-                              if (setIsSetupModalOpen) setIsSetupModalOpen(true);
+                              navigate("/app/guide");
                               return;
                             }
                             setIsHideMode(!isHideMode);
@@ -2597,128 +1831,51 @@ export default function Index() {
   const [extraLoadCount, setExtraLoadCount] = useState(0);
   const [connectError, setConnectError] = useState(null);
 
-  const PLACEHOLDER_MEDIA = useMemo(() => [
-    {
-      id: "placeholder_1",
-      media_url: "https://picsum.photos/id/1027/800/800",
-      thumbnail_url: "https://picsum.photos/id/1027/800/800",
-      media_type: "IMAGE",
-      caption: "Our signature collection. Designed for effortless day-to-night styling. #shopify #newcollection #lifestyle",
-      like_count: 342,
-      comments_count: 18,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_2",
-      media_url: "https://vjs.zencdn.net/v/oceans.mp4",
-      thumbnail_url: "https://vjs.zencdn.net/v/oceans.png",
-      media_type: "VIDEO",
-      caption: "Behind the scenes look at our summer campaign. Discover the full collection in store. #reel #video #summer",
-      like_count: 812,
-      comments_count: 45,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_3",
-      media_url: "https://picsum.photos/id/1011/800/800",
-      thumbnail_url: "https://picsum.photos/id/1011/800/800",
-      media_type: "IMAGE",
-      caption: "Minimalist craftsmanship for every occasion. Styled with our handcrafted accessories. #collection #minimalist",
-      like_count: 420,
-      comments_count: 24,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_4",
-      media_url: "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
-      thumbnail_url: "https://picsum.photos/id/152/800/800",
-      media_type: "VIDEO",
-      caption: "Nature-inspired botanicals & fresh organic drop. Watch the details unfold! #reels #outfitinspo #shopify",
-      like_count: 1240,
-      comments_count: 89,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_5",
-      media_url: "https://picsum.photos/id/1015/800/800",
-      thumbnail_url: "https://picsum.photos/id/1015/800/800",
-      media_type: "IMAGE",
-      caption: "Weekend essentials in crisp neutral tones. Breathable, relaxed, perfected. #essentials #summercapsule",
-      like_count: 518,
-      comments_count: 31,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_6",
-      media_url: "https://picsum.photos/id/1062/800/800",
-      thumbnail_url: "https://picsum.photos/id/1062/800/800",
-      media_type: "IMAGE",
-      caption: "Monochrome moments. Tap to shop products featured in this photo. #capsulewardrobe #styleinspo",
-      like_count: 673,
-      comments_count: 40,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_7",
-      media_url: "https://media.w3.org/2010/05/sintel/trailer.mp4",
-      thumbnail_url: "https://media.w3.org/2010/05/sintel/poster.png",
-      media_type: "VIDEO",
-      caption: "Cinematic story of our latest release. Swipe to explore the lookbook! #behindthescenes #production",
-      like_count: 940,
-      comments_count: 67,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_8",
-      media_url: "https://picsum.photos/id/1080/800/800",
-      thumbnail_url: "https://picsum.photos/id/1080/800/800",
-      media_type: "IMAGE",
-      caption: "Curated collection for modern living. Handcrafted pieces available now online. #statementjewelry #lifestyle",
-      like_count: 380,
-      comments_count: 22,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_9",
-      media_url: "https://picsum.photos/id/1043/800/800",
-      thumbnail_url: "https://picsum.photos/id/1043/800/800",
-      media_type: "IMAGE",
-      caption: "Clean lines and timeless materials. Tap to shop our flagship product. #productdrop #shoponline",
-      like_count: 685,
-      comments_count: 28,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_10",
-      media_url: "https://picsum.photos/id/1060/800/800",
-      thumbnail_url: "https://picsum.photos/id/1060/800/800",
-      media_type: "IMAGE",
-      caption: "Premium essentials for daily routine. Crafted with precision and sustainable care. #casualchic #cozyvibes",
-      like_count: 490,
-      comments_count: 17,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_11",
-      media_url: "https://vjs.zencdn.net/v/oceans.mp4",
-      thumbnail_url: "https://vjs.zencdn.net/v/oceans.png",
-      media_type: "VIDEO",
-      caption: "Product spotlight & live demonstration. Watch how it works! #productvideo #demo",
-      like_count: 1120,
-      comments_count: 75,
-      permalink: "https://shopify.com",
-    },
-    {
-      id: "placeholder_12",
-      media_url: "https://picsum.photos/id/1069/800/800",
-      thumbnail_url: "https://picsum.photos/id/1069/800/800",
-      media_type: "IMAGE",
-      caption: "Soft tailoring and everyday elegance. Designed to elevate your storefront seamlessly.",
-      like_count: 560,
-      comments_count: 32,
-      permalink: "https://shopify.com",
-    },
-  ], []);
+  // Admin preview placeholders. Mirrors DEFAULT_SHOPIFY_MEDIA in
+  // app/routes/api.data.jsx and SAMPLE_MEDIA in the storefront extension.
+  //
+  // Previously pointed at picsum.photos / vjs.zencdn.net /
+  // interactive-examples.mdn.mozilla.net; now self-contained SVG data URIs so
+  // the preview cannot break when a third-party demo CDN is unavailable.
+  // Images only — see the note in api.data.jsx about the former VIDEO entries.
+  const PLACEHOLDER_MEDIA = useMemo(() => {
+    const tile = (from, to) =>
+      "data:image/svg+xml;utf8," +
+      "<svg xmlns='http://www.w3.org/2000/svg' width='800' height='800'>" +
+      "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+      `<stop offset='0' stop-color='%23${from}'/>` +
+      `<stop offset='1' stop-color='%23${to}'/>` +
+      "</linearGradient></defs>" +
+      "<rect width='800' height='800' fill='url(%23g)'/>" +
+      "</svg>";
+
+    return [
+      ["6366f1", "a855f7", "Our signature collection. Designed for effortless day-to-night styling. #shopify #newcollection #lifestyle", 342, 18],
+      ["f472b6", "fb923c", "Behind the scenes on our summer campaign. Discover the full collection in store. #campaign #summer", 812, 45],
+      ["34d399", "0ea5e9", "Minimalist craftsmanship for every occasion. Styled with our handcrafted accessories #collection #minimalist", 420, 24],
+      ["a78bfa", "6366f1", "Nature-inspired botanicals & a fresh organic drop. #outfitinspo #shopify", 1240, 89],
+      ["fbbf24", "f472b6", "Weekend essentials in crisp neutral tones. Breathable, relaxed, perfected #essentials #summercapsule", 518, 31],
+      ["64748b", "0f172a", "Monochrome moments. Tap to shop products featured in this photo #capsulewardrobe #styleinspo", 673, 40],
+      ["0ea5e9", "6366f1", "The cinematic story of our latest release. Swipe to explore the lookbook! #behindthescenes", 940, 67],
+      ["f87171", "fbbf24", "Curated collection for modern living. Handcrafted pieces available now online #statementjewelry #lifestyle", 380, 22],
+      ["2dd4bf", "34d399", "Clean lines and timeless materials. Tap to shop our flagship product #productdrop #shoponline", 685, 28],
+      ["c084fc", "f472b6", "Premium essentials for your daily routine. Crafted with precision and sustainable care. #casualchic", 490, 17],
+      ["fb923c", "f87171", "Product spotlight and a closer look at how it works. #productdetail #demo", 1120, 75],
+      ["818cf8", "2dd4bf", "Soft tailoring and everyday elegance. Designed to elevate your storefront seamlessly.", 560, 32],
+    ].map(([from, to, caption, like_count, comments_count], i) => {
+      const url = tile(from, to);
+      return {
+        id: `placeholder_${i + 1}`,
+        media_url: url,
+        thumbnail_url: url,
+        media_type: "IMAGE",
+        caption,
+        like_count,
+        comments_count,
+        permalink: "https://www.shopify.com",
+      };
+    });
+  }, []);
 
   const [config, setConfig] = useState(() => getMergedConfig(loaderData.config));
   const savedConfigRef = useRef(getMergedConfig(loaderData.config));
@@ -2741,15 +1898,9 @@ export default function Index() {
   }, []);
   const [isHideMode, setIsHideMode] = useState(false);
   const [isTagMode, setIsTagMode] = useState(false);
-  const [taggingPost, setTaggingPost] = useState(null);
-  const [taggingPins, setTaggingPins] = useState([]);
   const [suggestedTags, setSuggestedTags] = useState({});
-  const [activePlacementSuggestion, setActivePlacementSuggestion] = useState(null);
-  const [isTemplatesModalOpen, setIsTemplatesModalOpen] = useState(false);
-  const [isSetupModalOpen, setIsSetupModalOpen] = useState(false);
   const [isDisconnectConfirmOpen, setIsDisconnectConfirmOpen] = useState(false);
   const [previewingTemplate, setPreviewingTemplate] = useState(null);
-  const [templateFilter, setTemplateFilter] = useState("all");
   const [isTemplatesExpanded, setIsTemplatesExpanded] = useState(true);
   const [isApplyingTemplate, setIsApplyingTemplate] = useState(false);
   const [applyingTemplateName, setApplyingTemplateName] = useState("");
@@ -2801,7 +1952,6 @@ export default function Index() {
       }));
       shopify?.toast?.show(`Applied "${template.name}" template!`);
       markDesignInteracted();
-      setIsTemplatesModalOpen(false);
       setPreviewingTemplate(null);
 
       setTimeout(() => {
@@ -3029,6 +2179,23 @@ export default function Index() {
     (onboardingStep4Done ? 1 : 0) +
     (onboardingStep5Done ? 1 : 0);
 
+  // A finished step is just a line of text the merchant has already acted on,
+  // so it is hidden and the checklist shows only what is left. "Show
+  // completed" brings them back: hidden, not gone.
+  const [showCompletedSteps, setShowCompletedSteps] = useState(false);
+  const allStepsDone = onboardingCompletedCount === 5;
+  const stepDoneFlags = {
+    1: onboardingStep1Done,
+    2: onboardingStep2Done,
+    3: onboardingStep3Done,
+    4: onboardingStep4Done,
+    5: onboardingStep5Done,
+  };
+  const visibleSteps = [1, 2, 3, 4, 5].filter(
+    (n) => showCompletedSteps || !stepDoneFlags[n],
+  );
+  const isFirstVisibleStep = (n) => visibleSteps[0] === n;
+
   const [onboardingActiveStep, setOnboardingActiveStep] = useState(1);
   const [onboardingFaqOpen, setOnboardingFaqOpen] = useState(null);
 
@@ -3049,24 +2216,50 @@ export default function Index() {
   const [isWizardMode, setIsWizardMode] = useState(!isAllSetupComplete);
   const [isWelcomeExpanded, setIsWelcomeExpanded] = useState(!allTasksDone);
   const [isOnboardingDismissed, setIsOnboardingDismissed] = useState(false);
-  const [isSetupGuideManuallyOpen, setIsSetupGuideManuallyOpen] = useState(true);
+
+  // Keyed by shop: localStorage is per-origin, and this app's origin is the
+  // same for every store a merchant installs it on, so an unkeyed flag would
+  // hide the checklist on store B because it was dismissed on store A.
+  const onboardingDismissedKey = `onboarding_widget_dismissed:${shop || "unknown"}`;
+
+  // Read on mount rather than in the useState initialiser: the server has no
+  // localStorage, so seeding state from it directly would render the checklist
+  // on the server and not on the client, which is a hydration mismatch. The
+  // cost is that a dismissed checklist flashes once before this runs.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      if (localStorage.getItem(onboardingDismissedKey) === "true") {
+        setIsOnboardingDismissed(true);
+      }
+    } catch {
+      // Private browsing and blocked storage both throw here. Falling back to
+      // showing the checklist is the harmless direction to fail in.
+    }
+  }, [onboardingDismissedKey]);
 
   // Show checklist by default unless explicitly dismissed by merchant
   const isSetupGuideVisible = !isOnboardingDismissed;
 
   const handleDismissOnboarding = () => {
     setIsOnboardingDismissed(true);
-    setIsSetupGuideManuallyOpen(false);
     if (typeof window !== "undefined") {
-      localStorage.setItem("onboarding_widget_dismissed", "true");
+      try {
+        localStorage.setItem(onboardingDismissedKey, "true");
+      } catch {
+        // Not persisting is survivable; the state change still applies.
+      }
     }
   };
 
   const handleRestoreOnboarding = () => {
     setIsOnboardingDismissed(false);
-    setIsSetupGuideManuallyOpen(true);
     if (typeof window !== "undefined") {
-      localStorage.removeItem("onboarding_widget_dismissed");
+      try {
+        localStorage.removeItem(onboardingDismissedKey);
+      } catch {
+        // Same as above.
+      }
     }
   };
 
@@ -3213,6 +2406,14 @@ export default function Index() {
     return PLACEHOLDER_MEDIA;
   }, [instaData, PLACEHOLDER_MEDIA]);
 
+  // Whether the preview is rendering PLACEHOLDER_MEDIA rather than the
+  // merchant's own posts. This has to be visible in the UI: the placeholders
+  // carry invented captions AND invented like/comment counts, so under a
+  // heading that reads "Live Storefront Preview" they are indistinguishable
+  // from real account data. Showing fabricated engagement numbers as if they
+  // were the merchant's is not a preview, it is a false claim.
+  const isShowingSampleMedia = !(instaData?.media?.data?.length > 0);
+
   // ── Smart Media Separation & Fallback Logic ──
   // Threshold rule: If less posts are there (< 6), only show feed, no need to display story section
   const totalPostsCount = baseMedia.length;
@@ -3337,7 +2538,7 @@ export default function Index() {
   const handleOpenTagging = (item) => {
     if (!isConnected) {
       shopify?.toast?.show("Please connect your Instagram account first to tag products", { isError: true });
-      setIsSetupModalOpen(true);
+      navigate("/app/guide");
       return;
     }
     if (!isPaid) {
@@ -3345,10 +2546,11 @@ export default function Index() {
       navigate("/app/plans");
       return;
     }
-    const postId = item.id || item.media_url;
-    setTaggingPost(item);
-    setTaggingPins(config.taggedProducts?.[postId] || []);
-    setActivePlacementSuggestion(null);
+    // Tagging lives at /app/tagging, which owns the full editor (product
+    // search, caption suggestions and the pin list). The home page used to
+    // render a smaller second copy of that modal, so the two drifted; it
+    // deep-links into the real one instead.
+    navigate(`/app/tagging?post=${encodeURIComponent(item.id || item.media_url)}`);
   };
 
   const handleAutoDetect = useCallback(() => {
@@ -3394,9 +2596,6 @@ export default function Index() {
       return;
     }
 
-    if (taggingPost && (taggingPost.id === postId || taggingPost.media_url === postId)) {
-      setTaggingPins((prev) => [...prev, newTag]);
-    }
 
     setSuggestedTags((prev) => {
       const remaining = (prev[postId] || []).filter((s) => s.id !== suggestion.id && s.productId !== suggestion.productId);
@@ -3411,7 +2610,7 @@ export default function Index() {
 
     setHasUnsavedChanges(true);
     shopify?.toast?.show(`Tagged "${suggestion.title}"!`);
-  }, [taggingPost, shopify]);
+  }, [shopify]);
 
   const handleApproveAllHighConfidence = useCallback(() => {
     let approvedCount = 0;
@@ -3459,85 +2658,6 @@ export default function Index() {
     shopify?.toast?.show("Suggestion dismissed");
   }, [shopify]);
 
-  const handleTagProduct = async () => {
-    if (!taggingPost) return;
-    const postId = taggingPost.id || taggingPost.media_url;
-
-    if (taggingPins.length >= 5) {
-      shopify?.toast?.show("Maximum 5 products can be tagged per post", { isError: true });
-      return;
-    }
-
-    try {
-      if (shopify?.resourcePicker) {
-        const selection = await shopify.resourcePicker({ type: "product", multiple: false });
-        if (selection && selection.length > 0) {
-          const p = selection[0];
-          const variant = p.variants?.[0];
-          const newTag = {
-            id: `tag_${Date.now()}`,
-            productId: p.id,
-            variantId: variant?.id ? String(variant.id).split("/").pop() : "default",
-            title: p.title,
-            handle: p.handle,
-            price: variant?.price || "0.00",
-            image: p.images?.[0]?.originalSrc || p.featuredImage?.url || "",
-          };
-          const updatedTags = [...taggingPins, newTag];
-          setTaggingPins(updatedTags);
-          setConfig((prev) => ({
-            ...prev,
-            taggedProducts: {
-              ...(prev.taggedProducts || {}),
-              [postId]: updatedTags,
-            },
-          }));
-          setHasUnsavedChanges(true);
-          shopify?.toast?.show(`Tagged "${p.title}"!`);
-        }
-      } else {
-        // Fallback simulation using available products
-        const sampleProd = availableProducts[taggingPins.length % availableProducts.length] || availableProducts[0];
-        const mockTag = {
-          id: `tag_${Date.now()}`,
-          productId: sampleProd?.id || `prod_${Date.now()}`,
-          variantId: sampleProd?.variantId || `var_${Date.now()}`,
-          title: sampleProd?.title || "Shoppable Product",
-          handle: sampleProd?.handle || "shoppable-product",
-          price: sampleProd?.price || "49.00",
-          image: sampleProd?.image || taggingPost.media_url || taggingPost.thumbnail_url,
-        };
-        const updatedTags = [...taggingPins, mockTag];
-        setTaggingPins(updatedTags);
-        setConfig((prev) => ({
-          ...prev,
-          taggedProducts: {
-            ...(prev.taggedProducts || {}),
-            [postId]: updatedTags,
-          },
-        }));
-        setHasUnsavedChanges(true);
-        shopify?.toast?.show(`Tagged "${mockTag.title}"!`);
-      }
-    } catch (err) {
-      console.warn("Tag product error:", err);
-    }
-  };
-
-  const handleRemovePin = (tagId) => {
-    const updatedTags = taggingPins.filter((p) => p.id !== tagId);
-    setTaggingPins(updatedTags);
-    const postId = taggingPost.id || taggingPost.media_url;
-    setConfig((prev) => ({
-      ...prev,
-      taggedProducts: {
-        ...(prev.taggedProducts || {}),
-        [postId]: updatedTags,
-      },
-    }));
-    setHasUnsavedChanges(true);
-    shopify?.toast?.show("Tag removed");
-  };
 
   const isSyncing = fetcher.state !== "idle";
 
@@ -3558,6 +2678,9 @@ export default function Index() {
 
     return (
       <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={keyActivates}
         key={i}
         className="grid-item"
         onClick={() => {
@@ -3634,9 +2757,9 @@ export default function Index() {
         )}
         {isVideo && (item.media_url || item.thumbnail_url) ? (
           config.postFeed.autoplay ? (
-            <video
+                        <video
               src={item.media_url}
-              poster={item.thumbnail_url || "https://picsum.photos/id/1027/800/800"}
+              poster={item.thumbnail_url || FALLBACK_IMG}
               autoPlay
               muted
               loop
@@ -3661,7 +2784,7 @@ export default function Index() {
               src={item.thumbnail_url}
               onError={(e) => {
                 e.currentTarget.onerror = null;
-                e.currentTarget.src = "https://picsum.photos/id/1027/800/800";
+                e.currentTarget.src = FALLBACK_IMG;
               }}
               style={{ width: "100%", height: "100%", objectFit: "cover" }}
               alt="Shopify post"
@@ -3669,7 +2792,7 @@ export default function Index() {
           ) : item.media_url ? (
             <video
               src={item.media_url}
-              poster={item.thumbnail_url || "https://picsum.photos/id/1027/800/800"}
+              poster={item.thumbnail_url || FALLBACK_IMG}
               muted
               playsInline
               preload="metadata"
@@ -3684,7 +2807,7 @@ export default function Index() {
             src={item.media_url}
             onError={(e) => {
               e.currentTarget.onerror = null;
-              e.currentTarget.src = "https://picsum.photos/id/1027/800/800";
+              e.currentTarget.src = FALLBACK_IMG;
             }}
             style={{ width: "100%", height: "100%", objectFit: "cover" }}
             alt="Shopify post"
@@ -3960,6 +3083,9 @@ export default function Index() {
 
     return (
       <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={keyActivates}
         key="promo-story"
         className="ai-story-item ai-promo-item"
         onClick={() => setSelectedPost({ isPromo: true })}
@@ -4032,6 +3158,9 @@ export default function Index() {
 
     return (
       <div
+        role="button"
+        tabIndex={0}
+        onKeyDown={keyActivates}
         key={item.id || i}
         className="ai-story-item"
         onClick={() => setSelectedPost(item)}
@@ -4093,12 +3222,12 @@ export default function Index() {
               />
             ) : (
               <img
-                src={item.media_url || item.thumbnail_url || "https://picsum.photos/id/1027/800/800"}
+                src={item.media_url || item.thumbnail_url || FALLBACK_IMG}
                 alt="Story"
                 style={{ width: "100%", height: "100%", objectFit: "cover" }}
                 onError={(e) => {
                   e.currentTarget.onerror = null;
-                  e.currentTarget.src = "https://picsum.photos/id/1027/800/800";
+                  e.currentTarget.src = FALLBACK_IMG;
                 }}
               />
             )}
@@ -4554,6 +3683,7 @@ export default function Index() {
 
   return (
     <Page fullWidth>
+      <div className="instafeed-dash">
       <BlockStack gap="400">
         <style>{`
           @media (max-width: 1024px) {
@@ -4564,24 +3694,42 @@ export default function Index() {
               position: static !important;
             }
           }
+          /* Dashboard canvas — cards are white on flat grey, matching the
+             Speed Expert admin home page. Scoped to this route's wrapper. */
+          .instafeed-dash { background: ${CANVAS_BG}; padding: 16px; border-radius: 12px; }
+          @media (max-width: 600px) {
+            .instafeed-dash { padding: 10px; border-radius: 0; }
+          }
         `}</style>
-        {/* ── 1. Top Header Bar ── */}
-        <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-          <InlineStack gap="300" blockAlign="center" wrap>
-            <Text variant="headingLg" as="h1" fontWeight="bold">
-              Instagram Feed
-            </Text>
+        {/* ── 1. Top Header Bar ──────────────────────────────────────────── */}
+        {/* Dashboard heading in the Speed Expert idiom: a plain 20/700 title,
+            a status pill rather than a Polaris badge, and text-only actions on
+            the right so nothing competes with the cards below. */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 12,
+            padding: "0 4px 4px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h1 style={{ fontSize: 20, fontWeight: 700, color: "#1a1a1a", margin: 0 }}>Dashboard</h1>
             {allTasksDone ? (
-              <Badge tone="success">Live on Store</Badge>
+              <Pill tone="success" icon="check">
+                Live on store
+              </Pill>
             ) : (
-              <Badge tone="attention">Setup Required</Badge>
+              <Pill tone="warning">{`${onboardingCompletedCount}/5 set up`}</Pill>
             )}
-          </InlineStack>
+          </div>
 
-          <InlineStack gap="200" blockAlign="center">
-            <Button
-              variant="plain"
-              size="slim"
+          <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              style={linkButtonStyle}
               onClick={() => {
                 if (isSetupGuideVisible) {
                   handleDismissOnboarding();
@@ -4590,144 +3738,449 @@ export default function Index() {
                 }
               }}
             >
-              {isSetupGuideVisible ? "Hide Checklist" : `Show Checklist (${onboardingCompletedCount}/5)`}
-            </Button>
+              <LineIcon name="checklist" size={13} />
+              {isSetupGuideVisible ? "Hide checklist" : `Show checklist (${onboardingCompletedCount}/5)`}
+            </button>
             {allTasksDone && (
-              <Button
-                variant="plain"
-                icon={ExternalIcon}
+              <button
+                type="button"
+                style={linkButtonStyle}
                 onClick={() => window.open(storefrontPreviewUrl, "_blank")}
               >
-                View on Live Store ↗
-              </Button>
+                View on live store <LineIcon name="externalLink" size={13} />
+              </button>
             )}
-          </InlineStack>
-        </InlineStack>
+          </div>
+        </div>
 
-        {/* ── Theme Status (Shopify Mandatory Requirement: App Embed & App Block Status) ── */}
-        <div id="theme-status-card">
-          <Card padding="300">
-            <BlockStack gap="200">
-              <div style={{ marginBottom: "10px" }}>
-                <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                  <InlineStack gap="200" blockAlign="center" wrap>
-                    <Text variant="headingSm" as="h2" fontWeight="bold">
-                      Theme Status
-                    </Text>
-                    <Badge tone={dynamicEmbedActive && dynamicSectionActive ? "success" : "attention"}>
-                      {dynamicEmbedActive && dynamicSectionActive ? "All Active" : "Action Required"}
-                    </Badge>
-                    <Text variant="bodySm" tone="subdued">
-                      Theme: <strong>{currentThemeName || loaderData.themeName || "Live Theme"}</strong>
-                      {loaderData.isLiveTheme !== false ? " (Live)" : ""}
-                    </Text>
-                  </InlineStack>
+        {/* ── Setup & Onboarding Guide ── */}
+        {isSetupGuideVisible && (
+          <div id="welcome-widget-card">
+            <DashCard
+              icon="checklist"
+              title="Setup checklist"
+              pill={
+                <>
+                  <Pill
+                    tone={allStepsDone ? "success" : onboardingCompletedCount > 0 ? "neutral" : "warning"}
+                    icon={allStepsDone ? "check" : undefined}
+                  >
+                    {allStepsDone ? "All set" : `${5 - onboardingCompletedCount} of 5 left`}
+                  </Pill>
+                  {isConnected && (instaData?.username || config.instagramHandle) && (
+                    <Pill tone="success" icon="instagram">
+                      {`@${instaData?.username || config.instagramHandle}`}
+                    </Pill>
+                  )}
+                </>
+              }
+              actions={
+                <>
+                  {onboardingCompletedCount > 0 && (
+                    <button
+                      type="button"
+                      style={linkButtonStyle}
+                      aria-expanded={showCompletedSteps}
+                      onClick={() => setShowCompletedSteps((prev) => !prev)}
+                    >
+                      {showCompletedSteps
+                        ? "Hide completed"
+                        : `Show completed (${onboardingCompletedCount})`}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    style={linkButtonStyle}
+                    onClick={handleDismissOnboarding}
+                    aria-label="Hide onboarding checklist"
+                  >
+                    Hide
+                  </button>
+                </>
+              }
+            >
+              {/* A slim bar above the rows: the pill already gives the count,
+                  this gives the shape of it at a glance. */}
+              {!allStepsDone && (
+                <div style={{ padding: "0 20px 14px" }}>
+                  <ProgressBar
+                    progress={(onboardingCompletedCount / 5) * 100}
+                    tone="highlight"
+                    size="small"
+                  />
+                </div>
+              )}
 
-                  <InlineStack gap="150" blockAlign="center" wrap>
-                    {loaderData.allThemes && loaderData.allThemes.length > 1 && (
-                      <div style={{ width: "160px" }}>
-                        <Select
-                          label="Theme"
+              {/* Nothing left to do: one line in place of five rows. */}
+              {allStepsDone && !showCompletedSteps && (
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 8,
+                    alignItems: "center",
+                    padding: "2px 20px 16px",
+                    fontSize: 13,
+                    color: "#4a4a4a",
+                  }}
+                >
+                  <LineIcon name="check" size={14} />
+                  Setup is complete. Your feed is live on your storefront.
+                </div>
+              )}
+
+              {/* Steps 2-5 are blocked until Instagram is connected, so they
+                  show a padlock rather than a number: the marker says why the
+                  button next to it is disabled. */}
+              {visibleSteps.includes(1) && (
+              <StepRow
+                first={isFirstVisibleStep(1)}
+                step={1}
+                state={onboardingStep1Done ? "done" : "active"}
+                title="Connect Instagram"
+                status={onboardingStep1Done ? `@${instaData?.username || config.instagramHandle}` : null}
+                actions={
+                  onboardingStep1Done ? (
+                    <>
+                      <button
+                        type="button"
+                        style={{ ...secondaryButtonStyle, opacity: isSyncing ? 0.7 : 1 }}
+                        disabled={isSyncing}
+                        onClick={() => {
+                          const fd = new FormData();
+                          fd.append("handle", config.instagramHandle || instaData?.username || "");
+                          fetcher.submit(fd, { method: "post" });
+                        }}
+                      >
+                        <LineIcon name="refresh" size={14} />
+                        {isSyncing ? "Syncing…" : "Sync feed"}
+                      </button>
+                      <button
+                        type="button"
+                        style={{ ...linkButtonStyle, color: "#b91c1c" }}
+                        onClick={() => setIsDisconnectConfirmOpen(true)}
+                      >
+                        Disconnect
+                      </button>
+                    </>
+                  ) : (
+                    // This div is not a control: it catches Enter bubbling up
+                    // from the handle TextField so the field submits, because
+                    // Polaris TextField exposes no onKeyDown prop. The real
+                    // interactive element is the input inside, which already
+                    // has its own label and keyboard behaviour.
+                    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+                    <div
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
+                          e.preventDefault();
+                          const fd = new FormData();
+                          fd.append("handle", config.instagramHandle);
+                          fetcher.submit(fd, { method: "post" });
+                        }
+                      }}
+                      style={{ display: "flex", gap: 8, alignItems: "center" }}
+                    >
+                      <div style={{ width: "220px" }}>
+                        <TextField
+                          label="Instagram handle"
                           labelHidden
-                          options={loaderData.allThemes.map((t) => ({
-                            label: `${t.name}${t.isLive ? " (Live)" : ""}`,
-                            value: t.id,
-                          }))}
-                          value={activeThemeId}
-                          onChange={handleSelectTheme}
+                          prefix="@"
+                          placeholder="username"
+                          value={config.instagramHandle}
+                          autoComplete="off"
+                          clearButton
+                          onClearButtonClick={() => setConfig((prev) => ({ ...prev, instagramHandle: "" }))}
+                          onChange={(val) => {
+                            let v = val;
+                            if (v.includes("instagram.com/")) {
+                              const parts = v.split("instagram.com/")[1].split(/[/?#]/).filter(Boolean);
+                              if (parts.length > 0) v = parts[0];
+                            }
+                            v = v.replace("@", "").split("?")[0].trim();
+                            setConfig((prev) => ({ ...prev, instagramHandle: v }));
+                            setConnectError(null);
+                          }}
                         />
                       </div>
-                    )}
-                    <Button
-                      size="slim"
-                      icon={RefreshIcon}
-                      loading={isVerifyingEmbed}
+                      <button
+                        type="button"
+                        style={{
+                          ...primaryButtonStyle,
+                          opacity: !config.instagramHandle.trim() || isSyncing ? 0.5 : 1,
+                          cursor: !config.instagramHandle.trim() || isSyncing ? "not-allowed" : "pointer",
+                        }}
+                        disabled={!config.instagramHandle.trim() || isSyncing}
+                        onClick={() => {
+                          const fd = new FormData();
+                          fd.append("handle", config.instagramHandle);
+                          fetcher.submit(fd, { method: "post" });
+                        }}
+                      >
+                        {isSyncing ? "Connecting…" : "Connect"}
+                      </button>
+                    </div>
+                  )
+                }
+              >
+                {connectError ? (
+                  <Banner tone="critical">
+                    <Text variant="bodySm">{linkifyText(connectError)}</Text>
+                  </Banner>
+                ) : null}
+              </StepRow>
+              )}
+
+              {visibleSteps.includes(2) && (
+              <StepRow
+                first={isFirstVisibleStep(2)}
+                step={2}
+                state={!isConnected ? "locked" : onboardingStep2Done ? "done" : "active"}
+                title="Feed layout"
+                status={isConnected ? config.layoutType || "Grid" : null}
+                actions={
+                  <button
+                    type="button"
+                    style={{
+                      ...(!onboardingStep2Done && isConnected ? primaryButtonStyle : secondaryButtonStyle),
+                      opacity: isConnected ? 1 : 0.5,
+                      cursor: isConnected ? "pointer" : "not-allowed",
+                    }}
+                    disabled={!isConnected}
+                    onClick={() => {
+                      if (!isConnected) return;
+                      markDesignInteracted();
+                      setIsEditingDesign(true);
+                      setTimeout(() => {
+                        const el =
+                          document.getElementById("unified-configurator-card") ||
+                          document.getElementById("feed-preview-container");
+                        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }, 100);
+                    }}
+                  >
+                    <LineIcon name="palette" size={14} />
+                    Customize feed
+                  </button>
+                }
+              />
+              )}
+
+              {visibleSteps.includes(3) && (
+              <StepRow
+                first={isFirstVisibleStep(3)}
+                step={3}
+                state={!isConnected ? "locked" : onboardingStep3Done ? "done" : "active"}
+                title="Product tagging"
+                status={isConnected ? `${taggingStats.taggedPosts}/${taggingStats.totalPosts} tagged` : null}
+                actions={
+                  <button
+                    type="button"
+                    style={{
+                      ...secondaryButtonStyle,
+                      opacity: isConnected ? 1 : 0.5,
+                      cursor: isConnected ? "pointer" : "not-allowed",
+                    }}
+                    disabled={!isConnected}
+                    onClick={() => navigate("/app/tagging")}
+                  >
+                    <LineIcon name="tag" size={14} />
+                    Tag products
+                  </button>
+                }
+              />
+              )}
+
+              {visibleSteps.includes(4) && (
+              <StepRow
+                first={isFirstVisibleStep(4)}
+                step={4}
+                state={!isConnected ? "locked" : onboardingStep4Done ? "done" : "active"}
+                title="Feed block"
+                status={
+                  dynamicSectionActive
+                    ? blockLocations.length > 0
+                      ? blockLocations.join(", ")
+                      : "Active"
+                    : "Not added"
+                }
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      style={{
+                        ...(!onboardingStep4Done && isConnected ? primaryButtonStyle : secondaryButtonStyle),
+                        opacity: isConnected ? 1 : 0.5,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected}
+                      onClick={() => window.open(themeAddSectionUrl, "_blank")}
+                    >
+                      {dynamicSectionActive ? "Edit in theme" : "Add to theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        ...secondaryButtonStyle,
+                        opacity: !isConnected || isVerifyingEmbed ? 0.6 : 1,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected || isVerifyingEmbed}
                       onClick={() => handleVerifyEmbed(false)}
                     >
-                      Refresh Status
-                    </Button>
-                  </InlineStack>
-                </InlineStack>
-              </div>
+                      {isVerifyingEmbed ? "Checking…" : "Verify"}
+                    </button>
+                  </>
+                }
+              />
+              )}
 
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                  gap: "10px",
-                }}
-              >
-                {/* 1. App Embed Status */}
-                <Box
-                  padding="200"
-                  background="bg-surface-secondary"
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={dynamicEmbedActive ? "border-success" : "border-critical"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="150">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "8px",
-                          height: "8px",
-                          borderRadius: "50%",
-                          background: dynamicEmbedActive ? "#16a34a" : "#dc2626",
-                        }}
-                      />
-                      <Text variant="bodyMd" fontWeight="semibold">
-                        App Embed
-                      </Text>
-                      <Badge tone={dynamicEmbedActive ? "success" : "critical"}>
-                        {dynamicEmbedActive ? "Enabled" : "Disabled"}
-                      </Badge>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      variant={dynamicEmbedActive ? "plain" : "primary"}
-                      icon={ExternalIcon}
+              {visibleSteps.includes(5) && (
+              <StepRow
+                first={isFirstVisibleStep(5)}
+                step={5}
+                state={!isConnected ? "locked" : onboardingStep5Done ? "done" : "active"}
+                title="App embed"
+                status={onboardingStep5Done ? "Active" : "Disabled"}
+                actions={
+                  <>
+                    <button
+                      type="button"
+                      style={{
+                        ...(isConnected && onboardingStep4Done && !onboardingStep5Done
+                          ? primaryButtonStyle
+                          : secondaryButtonStyle),
+                        opacity: isConnected ? 1 : 0.5,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected}
                       onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
                     >
-                      {dynamicEmbedActive ? "Configure ↗" : "Enable in Theme ↗"}
-                    </Button>
-                  </InlineStack>
-                </Box>
+                      Enable embed
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      style={{
+                        ...secondaryButtonStyle,
+                        opacity: !isConnected || isVerifyingEmbed ? 0.6 : 1,
+                        cursor: isConnected ? "pointer" : "not-allowed",
+                      }}
+                      disabled={!isConnected || isVerifyingEmbed}
+                      onClick={() => handleVerifyEmbed(false)}
+                    >
+                      {isVerifyingEmbed ? "Checking…" : "Verify"}
+                    </button>
+                  </>
+                }
+              />
+              )}
+            </DashCard>
+          </div>
+        )}
 
-                {/* 2. App Block Status */}
-                <Box
-                  padding="200"
-                  background="bg-surface-secondary"
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={dynamicSectionActive ? "border-success" : "border-attention"}
+        {/* ── Storefront feed layer (App Embed + App Block status) ───────── */}
+        {/* Shopify requires the app to surface theme-embed status. Presented
+            as one "Get set up" card with a row per requirement, rather than
+            two side-by-side tiles: a row list makes the remaining work read
+            top-to-bottom and keeps the action buttons in one column. */}
+        {/* Shown only when the Setup checklist is hidden. Steps 4 and 5 of
+            that checklist open the same theme URLs and call the same
+            handleVerifyEmbed as the two rows here, so while the checklist is
+            up this card only restates it. Once the merchant dismisses the
+            checklist this becomes the persistent place embed status lives —
+            which Shopify requires the app to surface — and the only route to
+            the theme selector. */}
+        {(!isSetupGuideVisible || allTasksDone) && (
+        <div id="theme-status-card">
+          <DashCard
+            icon="bolt"
+            title="Storefront feed layer"
+            pill={
+              dynamicEmbedActive && dynamicSectionActive ? (
+                <Pill tone="success" icon="check">Active</Pill>
+              ) : (
+                <Pill tone="warning">Action required</Pill>
+              )
+            }
+            actions={
+              <>
+                {loaderData.allThemes && loaderData.allThemes.length > 1 && (
+                  <div style={{ width: "170px" }}>
+                    <Select
+                      label="Theme"
+                      labelHidden
+                      options={loaderData.allThemes.map((t) => ({
+                        label: `${t.name}${t.isLive ? " (Live)" : ""}`,
+                        value: t.id,
+                      }))}
+                      value={activeThemeId}
+                      onChange={handleSelectTheme}
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  style={{ ...secondaryButtonStyle, opacity: isVerifyingEmbed ? 0.7 : 1 }}
+                  disabled={isVerifyingEmbed}
+                  onClick={() => handleVerifyEmbed(false)}
                 >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="150">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "8px",
-                          height: "8px",
-                          borderRadius: "50%",
-                          background: dynamicSectionActive ? "#16a34a" : "#d97706",
-                        }}
-                      />
-                      <Text variant="bodyMd" fontWeight="semibold">
-                        App Block
-                      </Text>
-                      <Badge tone={dynamicSectionActive ? "success" : "attention"}>
-                        {dynamicSectionActive
-                          ? blockLocations.length > 0
-                            ? `Active on: ${blockLocations.join(", ")}`
-                            : "Active on: Home page"
-                          : "Inactive / Not Added"}
-                      </Badge>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      variant={dynamicSectionActive ? "plain" : "primary"}
-                      icon={ExternalIcon}
+                  <LineIcon name="refresh" size={14} />
+                  {isVerifyingEmbed ? "Checking…" : "Refresh status"}
+                </button>
+              </>
+            }
+            description={
+              <>
+                {dynamicEmbedActive && dynamicSectionActive
+                  ? "Your feed is rendering on the storefront."
+                  : "Finish the steps below to show your Instagram feed on the storefront."}
+                {"  "}
+                <span style={{ color: "#6b7280" }}>
+                  Theme: <strong>{currentThemeName || loaderData.themeName || "Live Theme"}</strong>
+                  {loaderData.isLiveTheme !== false ? " (Live)" : ""}
+                </span>
+              </>
+            }
+          >
+            <div style={{ borderTop: "1px solid #e3e3e3" }}>
+              <DashRow
+                first
+                title="App embed"
+                description="Loads the feed runtime on your storefront. Required before the feed can render."
+                action={
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Pill tone={dynamicEmbedActive ? "success" : "critical"} icon={dynamicEmbedActive ? "check" : "alert"}>
+                      {dynamicEmbedActive ? "Enabled" : "Disabled"}
+                    </Pill>
+                    <button
+                      type="button"
+                      style={dynamicEmbedActive ? secondaryButtonStyle : primaryButtonStyle}
+                      onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
+                    >
+                      {dynamicEmbedActive ? "Configure" : "Enable in theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                  </div>
+                }
+              />
+              <DashRow
+                title="App block"
+                description={
+                  dynamicSectionActive
+                    ? blockLocations.length > 0
+                      ? `Placed on: ${blockLocations.join(", ")}`
+                      : "Placed on: Home page"
+                    : "Place the feed section where you want it to appear."
+                }
+                action={
+                  <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                    <Pill tone={dynamicSectionActive ? "success" : "warning"} icon={dynamicSectionActive ? "check" : undefined}>
+                      {dynamicSectionActive ? "Active" : "Not added"}
+                    </Pill>
+                    <button
+                      type="button"
+                      style={dynamicSectionActive ? secondaryButtonStyle : primaryButtonStyle}
                       onClick={() =>
                         window.open(
                           dynamicSectionActive ? themeEditorGeneralUrl : themeAddSectionUrl,
@@ -4735,442 +4188,58 @@ export default function Index() {
                         )
                       }
                     >
-                      {dynamicSectionActive ? "Edit in Theme ↗" : "Add to Theme ↗"}
-                    </Button>
-                  </InlineStack>
-                </Box>
-              </div>
-            </BlockStack>
-          </Card>
+                      {dynamicSectionActive ? "Edit in theme" : "Add to theme"}
+                      <LineIcon name="externalLink" size={13} />
+                    </button>
+                  </div>
+                }
+              />
+            </div>
+          </DashCard>
         </div>
-
-        {/* ── Setup & Onboarding Guide ── */}
-        {isSetupGuideVisible && (
-          <div id="welcome-widget-card">
-            <Card padding="300">
-              <BlockStack gap="250">
-                {/* Stepper Header */}
-                <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                  <InlineStack gap="200" blockAlign="center" wrap>
-                    <Text variant="headingSm" as="h2" fontWeight="bold">
-                      Setup Checklist
-                    </Text>
-                    <Badge tone={allTasksDone ? "success" : onboardingCompletedCount > 0 ? "info" : "attention"}>
-                      {`${onboardingCompletedCount} of 5 Completed`}
-                    </Badge>
-                    {isConnected && (instaData?.username || config.instagramHandle) && (
-                      <Badge tone="success">
-                        {`@${instaData?.username || config.instagramHandle}`}
-                      </Badge>
-                    )}
-                  </InlineStack>
-
-                  <InlineStack gap="150" blockAlign="center">
-                    <Button
-                      variant="plain"
-                      size="slim"
-                      onClick={handleDismissOnboarding}
-                      accessibilityLabel="Hide onboarding checklist"
-                    >
-                      Hide
-                    </Button>
-                  </InlineStack>
-                </InlineStack>
-
-                <div style={{ marginBottom: "10px" }}>
-                  <ProgressBar
-                    progress={(onboardingCompletedCount / 5) * 100}
-                    tone={allTasksDone ? "success" : "highlight"}
-                    size="small"
-                  />
-                </div>
-
-                {/* Step 1: Connect Instagram Account */}
-                <Box
-                  padding="200"
-                  background={onboardingStep1Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep1Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: onboardingStep1Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {onboardingStep1Done ? <Icon source={CheckIcon} tone="inherit" /> : "1"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        1. Connect Instagram
-                      </Text>
-                      {onboardingStep1Done && (
-                        <Text variant="bodySm" tone="subdued">
-                          {`@${instaData?.username || config.instagramHandle}`}
-                        </Text>
-                      )}
-                    </InlineStack>
-
-                    {onboardingStep1Done ? (
-                      <InlineStack gap="150" blockAlign="center">
-                        <Button
-                          size="slim"
-                          loading={isSyncing}
-                          onClick={() => {
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle || instaData?.username || "");
-                            fetcher.submit(fd, { method: "post" });
-                          }}
-                        >
-                          Sync Feed
-                        </Button>
-                        <Button size="slim" tone="critical" variant="plain" onClick={() => setIsDisconnectConfirmOpen(true)}>
-                          Disconnect
-                        </Button>
-                      </InlineStack>
-                    ) : (
-                      <div
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
-                            e.preventDefault();
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }
-                        }}
-                      >
-                        <InlineStack gap="150" wrap={false} blockAlign="center">
-                          <div style={{ width: "240px" }}>
-                            <TextField
-                              label="Instagram handle"
-                              labelHidden
-                              prefix="@"
-                              placeholder="username"
-                              value={config.instagramHandle}
-                              autoComplete="off"
-                              clearButton
-                              onClearButtonClick={() => setConfig((prev) => ({ ...prev, instagramHandle: "" }))}
-                              onChange={(val) => {
-                                let v = val;
-                                if (v.includes("instagram.com/")) {
-                                  const parts = v.split("instagram.com/")[1].split(/[/?#]/).filter(Boolean);
-                                  if (parts.length > 0) v = parts[0];
-                                }
-                                v = v.replace("@", "").split("?")[0].trim();
-                                setConfig((prev) => ({ ...prev, instagramHandle: v }));
-                                setConnectError(null);
-                              }}
-                            />
-                          </div>
-                          <Button
-                            variant="primary"
-                            size="slim"
-                            loading={isSyncing}
-                            disabled={!config.instagramHandle.trim()}
-                            onClick={() => {
-                              const fd = new FormData();
-                              fd.append("handle", config.instagramHandle);
-                              fetcher.submit(fd, { method: "post" });
-                            }}
-                          >
-                            Connect
-                          </Button>
-                        </InlineStack>
-                      </div>
-                    )}
-                  </InlineStack>
-                  {connectError && (
-                    <Box paddingBlockStart="150">
-                      <Banner tone="critical">
-                        <Text variant="bodySm">{linkifyText(connectError)}</Text>
-                      </Banner>
-                    </Box>
-                  )}
-                </Box>
-
-                {/* Step 2: Choose Design & Layout */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep2Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep2Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep2Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep2Done ? <Icon source={CheckIcon} tone="inherit" /> : "2"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        2. Feed Layout
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {config.layoutType || "Grid"}
-                      </Text>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      disabled={!isConnected}
-                      icon={!isConnected ? LockIcon : undefined}
-                      variant={!isConnected ? "secondary" : !onboardingStep2Done ? "primary" : "secondary"}
-                      onClick={() => {
-                        if (!isConnected) return;
-                        markDesignInteracted();
-                        setIsEditingDesign(true);
-                        setTimeout(() => {
-                          const el = document.getElementById("unified-configurator-card") || document.getElementById("feed-preview-container");
-                          if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-                        }, 100);
-                      }}
-                    >
-                      Customize Feed
-                    </Button>
-                  </InlineStack>
-                </Box>
-
-                {/* Step 3: Tag Products */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep3Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep3Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep3Done ? "#10b981" : "#8c9196",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep3Done ? <Icon source={CheckIcon} tone="inherit" /> : "3"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        3. Product Tagging
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {`${taggingStats.taggedPosts}/${taggingStats.totalPosts} tagged`}
-                      </Text>
-                    </InlineStack>
-
-                    <Button
-                      size="slim"
-                      disabled={!isConnected}
-                      icon={!isConnected ? LockIcon : undefined}
-                      onClick={() => navigate("/app/tagging")}
-                    >
-                      Tag Products
-                    </Button>
-                  </InlineStack>
-                </Box>
-
-                {/* Step 4: Add Feed Block */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep4Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep4Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep4Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep4Done ? <Icon source={CheckIcon} tone="inherit" /> : "4"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        4. Feed Block
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {dynamicSectionActive ? (blockLocations.length > 0 ? blockLocations.join(", ") : "Active") : "Not added"}
-                      </Text>
-                    </InlineStack>
-
-                    <InlineStack gap="150" blockAlign="center">
-                      <Button
-                        variant={!isConnected ? "secondary" : !onboardingStep4Done ? "primary" : "secondary"}
-                        size="slim"
-                        disabled={!isConnected}
-                        icon={!isConnected ? LockIcon : PlusIcon}
-                        onClick={() => window.open(themeAddSectionUrl, "_blank")}
-                      >
-                        {dynamicSectionActive ? "Edit in Theme ↗" : "Add to Theme ↗"}
-                      </Button>
-                      <Button
-                        size="slim"
-                        disabled={!isConnected}
-                        loading={isVerifyingEmbed}
-                        onClick={() => handleVerifyEmbed(false)}
-                      >
-                        Verify
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </Box>
-
-                {/* Step 5: Enable App Embed */}
-                <Box
-                  padding="200"
-                  background={!isConnected ? "bg-surface-secondary" : onboardingStep5Done ? "bg-surface-secondary" : "bg-surface"}
-                  borderRadius="200"
-                  borderWidth="025"
-                  borderColor={onboardingStep5Done ? "border-success" : "border"}
-                >
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <InlineStack gap="150" blockAlign="center">
-                      <div
-                        style={{
-                          width: "22px",
-                          height: "22px",
-                          borderRadius: "50%",
-                          background: !isConnected ? "#94a3b8" : onboardingStep5Done ? "#10b981" : "#4f46e5",
-                          color: "#ffffff",
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontWeight: "bold",
-                          fontSize: "11px",
-                        }}
-                      >
-                        {!isConnected ? <Icon source={LockIcon} tone="inherit" /> : onboardingStep5Done ? <Icon source={CheckIcon} tone="inherit" /> : "5"}
-                      </div>
-                      <Text variant="bodyMd" as="h3" fontWeight="bold">
-                        5. App Embed
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        {onboardingStep5Done ? "Active" : "Disabled"}
-                      </Text>
-                    </InlineStack>
-
-                    <InlineStack gap="150" blockAlign="center">
-                      <Button
-                        variant={!isConnected ? "secondary" : onboardingStep4Done && !onboardingStep5Done ? "primary" : "secondary"}
-                        size="slim"
-                        disabled={!isConnected}
-                        icon={!isConnected ? LockIcon : ExternalIcon}
-                        onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
-                      >
-                        Enable Embed ↗
-                      </Button>
-                      <Button
-                        size="slim"
-                        disabled={!isConnected}
-                        loading={isVerifyingEmbed}
-                        onClick={() => handleVerifyEmbed(false)}
-                      >
-                        Verify
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </Box>
-              </BlockStack>
-            </Card>
-          </div>
         )}
 
         {/* ── Shoppable Tags (Top Bar - Only when Connected) ── */}
         {isConnected && (
-          <Card padding="300">
-            <InlineStack align="space-between" blockAlign="center" wrap gap="300">
-              {/* Left: Title & Live Metric Badges */}
-              <InlineStack gap="300" blockAlign="center" wrap>
-                <Text variant="headingSm" as="h3" fontWeight="bold">
-                  Shoppable Tags
-                </Text>
-                <InlineStack gap="150" blockAlign="center" wrap>
-                  <Badge tone={taggingStats.taggedPosts > 0 ? "success" : "info"}>
-                    {`${taggingStats.taggedPosts}/${taggingStats.totalPosts} Tagged (${taggingStats.shoppableRate}%)`}
-                  </Badge>
-                  {taggingStats.untaggedPosts > 0 && (
-                    <Badge tone="attention">
-                      {`${taggingStats.untaggedPosts} Untagged`}
-                    </Badge>
-                  )}
-                  <Badge>
-                    {`${taggingStats.totalPins} Tags`}
-                  </Badge>
-                  {totalSuggestionsCount > 0 && (
-                    <Badge tone="magic">
-                      {`${totalSuggestionsCount} AI Matches`}
-                    </Badge>
-                  )}
-                </InlineStack>
-              </InlineStack>
-
-              {/* Right: Functional Action Buttons */}
-              <InlineStack gap="200" wrap>
-                <Button
-                  size="slim"
-                  variant="primary"
-                  icon={MagicIcon}
-                  onClick={handleAutoDetect}
-                  loading={isSyncing}
-                >
-                  AI Auto-Detect
-                </Button>
-                {totalSuggestionsCount > 0 && (
-                  <Button
-                    size="slim"
-                    variant="primary"
-                    onClick={handleApproveAllHighConfidence}
-                  >
-                    {`Approve AI Tags (${totalSuggestionsCount})`}
-                  </Button>
+          <DashCard
+            icon="tag"
+            title="Shoppable tags"
+            pill={
+              <>
+                <Pill tone={taggingStats.taggedPosts > 0 ? "success" : "neutral"} icon={taggingStats.taggedPosts > 0 ? "check" : undefined}>
+                  {`${taggingStats.taggedPosts}/${taggingStats.totalPosts} tagged (${taggingStats.shoppableRate}%)`}
+                </Pill>
+                {taggingStats.untaggedPosts > 0 && (
+                  <Pill tone="warning">{`${taggingStats.untaggedPosts} untagged`}</Pill>
                 )}
-                <Button
-                  size="slim"
-                  onClick={() => navigate("/app/tagging")}
+                <Pill>{`${taggingStats.totalPins} tags`}</Pill>
+                {totalSuggestionsCount > 0 && (
+                  <Pill icon="sparkle">{`${totalSuggestionsCount} AI matches`}</Pill>
+                )}
+              </>
+            }
+            actions={
+              <>
+                <button
+                  type="button"
+                  style={{ ...primaryButtonStyle, opacity: isSyncing ? 0.7 : 1 }}
+                  disabled={isSyncing}
+                  onClick={handleAutoDetect}
                 >
-                  Tag Products
-                </Button>
-              </InlineStack>
-            </InlineStack>
-          </Card>
+                  <LineIcon name="sparkle" size={14} />
+                  {isSyncing ? "Detecting…" : "AI auto-detect"}
+                </button>
+                {totalSuggestionsCount > 0 && (
+                  <button type="button" style={primaryButtonStyle} onClick={handleApproveAllHighConfidence}>
+                    {`Approve AI tags (${totalSuggestionsCount})`}
+                  </button>
+                )}
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/tagging")}>
+                  Tag products
+                </button>
+              </>
+            }
+          />
         )}
 
         {/* ── Main Dashboard Layout (Configurator & Live Storefront Preview) ── */}
@@ -5206,15 +4275,12 @@ export default function Index() {
                     onAutoDetect={handleAutoDetect}
                     totalSuggestionsCount={totalSuggestionsCount}
                     onApproveAllHighConfidence={handleApproveAllHighConfidence}
-                    showStorySection={showStorySection}
                     totalPostsCount={totalPostsCount}
                     shopify={shopify}
                     navigate={navigate}
                     onApplyTemplate={handleApplyTemplate}
                     handleSaveConfig={handleSaveConfig}
                     isSaving={isSaving}
-                    hasUnsavedChanges={hasUnsavedChanges}
-                    setIsSetupModalOpen={setIsSetupModalOpen}
                     onCloseEditor={handleCloseEditorClick}
                   />
                 </div>
@@ -5231,7 +4297,7 @@ export default function Index() {
                   width: "100%",
                 }}
               >
-                <Card>
+                <div style={{ ...cardStyle, padding: 16 }}>
                   <div style={{ position: "relative" }}>
                     {isApplyingTemplate && (
                       <div
@@ -5262,12 +4328,24 @@ export default function Index() {
                           <Text variant="headingSm" as="h3" fontWeight="bold">
                             Live Storefront Preview
                           </Text>
+                          {isShowingSampleMedia && (
+                            <Pill tone="warning" icon="alert">
+                              Sample posts, not your account
+                            </Pill>
+                          )}
+                          {/* "live" is a claim about the storefront, not about
+                              the editor, so it needs the theme block and the
+                              app embed to actually be active. Without that
+                              gate a brand-new store read "Saved & live" here
+                              while the header pill above read "0/5 set up". */}
                           {hasUnsavedChanges ? (
-                            <Badge tone="attention">Unsaved Changes</Badge>
+                            <Pill tone="warning">Unsaved changes</Pill>
                           ) : isEditingDesign ? (
-                            <Badge tone="info">Editing</Badge>
+                            <Pill tone="neutral">Editing</Pill>
+                          ) : allTasksDone ? (
+                            <Pill tone="success" icon="check">Saved &amp; live</Pill>
                           ) : (
-                            <Badge tone="success">Saved & Live</Badge>
+                            <Pill tone="neutral">Not on your storefront yet</Pill>
                           )}
                         </InlineStack>
 
@@ -5291,14 +4369,24 @@ export default function Index() {
 
                           <Button
                             size="slim"
-                            variant={isEditingDesign ? "secondary" : "primary"}
+                            variant={isEditingDesign || !isConnected ? "secondary" : "primary"}
                             icon={!isConnected ? LockIcon : EditIcon}
-                            disabled={!isConnected}
                             onClick={() => {
                               if (!isConnected) {
-                                shopify?.toast?.show("Please connect your Instagram account first (Step 1)", { isError: true });
-                                const step1Input = document.querySelector("#welcome-widget-card input");
-                                if (step1Input) step1Input.focus();
+                                // Not disabled: a dead button that says
+                                // "Connect to Customize" explains nothing.
+                                // Clicking it brings the checklist back (it
+                                // may be dismissed, in which case the handle
+                                // field is not in the DOM) and puts the cursor
+                                // in the field it is asking about.
+                                handleRestoreOnboarding();
+                                shopify?.toast?.show("Connect your Instagram account first");
+                                setTimeout(() => {
+                                  const card = document.getElementById("welcome-widget-card");
+                                  if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+                                  const step1Input = card?.querySelector("input");
+                                  if (step1Input) step1Input.focus();
+                                }, 120);
                                 return;
                               }
                               if (isEditingDesign) {
@@ -5335,133 +4423,81 @@ export default function Index() {
                       </div>
                     </BlockStack>
                   </div>
-                </Card>
+                </div>
               </div>
             </div>
 
-        {/* ── Feed Analytics (Below Live Feed) ── */}
-        {isConnected && (
-          <Card padding="300">
-            <BlockStack gap="250">
-              <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                <InlineStack gap="200" blockAlign="center">
-                  <Text variant="headingSm" as="h3" fontWeight="bold">
-                    Analytics
-                  </Text>
-                  <Badge tone="info">30 Days</Badge>
-                </InlineStack>
-                <Button
-                  size="slim"
-                  variant="plain"
-                  icon={ViewIcon}
-                  onClick={() => navigate("/app/analytics")}
-                >
-                  View Details →
-                </Button>
-              </InlineStack>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                  gap: "12px",
-                }}
-              >
-                {/* Metric 1: Storefront Impressions */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      Storefront Views
-                    </Text>
-                    <Icon source={ViewIcon} tone="subdued" />
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {(loaderData.analyticsSummary?.views || 0).toLocaleString()}
-                    </Text>
-                  </div>
-                </div>
-
-                {/* Metric 2: Product & Tag Clicks */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      Product Clicks
-                    </Text>
-                    <Icon source={StoreIcon} tone="subdued" />
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {(loaderData.analyticsSummary?.clicks || 0).toLocaleString()}
-                    </Text>
-                  </div>
-                </div>
-
-                {/* Metric 3: Click-Through Rate */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      CTR
-                    </Text>
-                    <Badge tone={Number(loaderData.analyticsSummary?.ctr || 0) > 0 ? "success" : "subdued"}>
-                      {loaderData.analyticsSummary?.ctr || "0.0"}%
-                    </Badge>
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {loaderData.analyticsSummary?.ctr || "0.0"}%
-                    </Text>
-                  </div>
-                </div>
-
-                {/* Metric 4: Shoppable Feed Status */}
-                <div
-                  style={{
-                    background: "#f8fafc",
-                    border: "1px solid #e2e8f0",
-                    borderRadius: "8px",
-                    padding: "10px 14px",
-                  }}
-                >
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="bodyXs" tone="subdued" fontWeight="medium">
-                      Shoppable Posts
-                    </Text>
-                    <Badge tone={taggingStats.taggedPosts > 0 ? "success" : "subdued"}>
-                      {taggingStats.shoppableRate}%
-                    </Badge>
-                  </InlineStack>
-                  <div style={{ marginTop: "4px" }}>
-                    <Text variant="headingLg" as="p" fontWeight="bold">
-                      {taggingStats.taggedPosts} / {taggingStats.totalPosts}
-                    </Text>
-                  </div>
-                </div>
-              </div>
-            </BlockStack>
-          </Card>
-        )}
+        {/* ── Explore ─────────────────────────────────────────────────────── */}
+        {/* Each row links to the route that owns the feature. The home page
+            used to render a second copy of the analytics tiles inline, which
+            meant two implementations of the same screen drifting apart and no
+            way for a merchant to tell which was authoritative. The 30-day
+            numbers stay here as row context — a summary, not a second
+            dashboard. See app/routes/app.analytics.jsx for the real thing. */}
+        <DashCard icon="grid" title="Explore">
+          <div style={{ borderTop: "1px solid #e3e3e3" }}>
+            <DashRow
+              first
+              title="Analytics"
+              description={
+                // Three distinct states, because "0 views · 0.0% CTR" reads the
+                // same whether nothing was ever recorded or the feed genuinely
+                // had no visitors. recentDaysCount is the number of metric rows
+                // in the window, so zero means nothing has been written yet.
+                !isConnected
+                  ? "Storefront views, product clicks and CTR, once your feed is live."
+                  : (loaderData.analyticsSummary?.recentDaysCount || 0) === 0
+                    ? "No storefront activity recorded yet. Numbers appear once visitors load a page with your feed."
+                    : `Last 30 days: ${(loaderData.analyticsSummary?.views || 0).toLocaleString()} views · ${(loaderData.analyticsSummary?.clicks || 0).toLocaleString()} product clicks · ${loaderData.analyticsSummary?.ctr || "0.0"}% CTR`
+              }
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/analytics")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Product tagging"
+              description={
+                isConnected
+                  ? `${taggingStats.taggedPosts} of ${taggingStats.totalPosts} posts are shoppable (${taggingStats.shoppableRate}%).`
+                  : "Link posts to products so a photo leads to a product page."
+              }
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/tagging")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Guide & setup"
+              description="Step-by-step setup, theme placement and troubleshooting."
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/guide")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Plans"
+              description="Compare Starter and Pro, and manage your subscription."
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/plans")}>
+                  Open
+                </button>
+              }
+            />
+            <DashRow
+              title="Contact support"
+              description="Email us about setup, layouts or anything that is not working. Also in the app nav."
+              action={
+                <button type="button" style={secondaryButtonStyle} onClick={() => navigate("/app/support")}>
+                  Open
+                </button>
+              }
+            />
+          </div>
+        </DashCard>
 
         {/* ── High-Fidelity Instagram Storefront Modal (Identical to Storefront) ── */}
         {selectedPost && (() => {
@@ -5491,6 +4527,9 @@ export default function Index() {
 
           return (
             <div
+              role="button"
+              tabIndex={0}
+              onKeyDown={keyActivates}
               style={{
                 position: "fixed",
                 top: 0,
@@ -5513,6 +4552,9 @@ export default function Index() {
               onClick={() => setSelectedPost(null)}
             >
               <div
+                role="button"
+                tabIndex={0}
+                onKeyDown={keyActivates}
                 style={{
                   display: "flex",
                   flexDirection: "row",
@@ -5618,7 +4660,17 @@ export default function Index() {
                       }}
                     >
                       {isVideo ? (
+                        // Third-party Instagram media: the Graph API exposes no
+                        // caption or subtitle track for it, and an empty <track>
+                        // would claim captions exist when none do. The post caption
+                        // is surfaced as the accessible name instead.
+                        // eslint-disable-next-line jsx-a11y/media-has-caption
                         <video
+                          aria-label={
+                            selectedPost.caption
+                              ? `Instagram video: ${selectedPost.caption}`
+                              : "Instagram video post"
+                          }
                           src={selectedPost.media_url}
                           poster={selectedPost.thumbnail_url || undefined}
                           autoPlay
@@ -6026,318 +5078,6 @@ export default function Index() {
           );
         })()}
 
-        {/* ── Shopify Polaris Tagging Studio Modal ── */}
-        {taggingPost && (() => {
-          const postId = taggingPost.id || taggingPost.media_url;
-          const postSuggestions = suggestedTags[postId] || [];
-
-          return (
-            <Modal
-              open={Boolean(taggingPost)}
-              onClose={() => setTaggingPost(null)}
-              title="Tag Products on Instagram Post"
-              size="large"
-              primaryAction={{
-                content: "Done",
-                onAction: () => {
-                  setTaggingPost(null);
-                  shopify?.toast?.show("Product tags saved! Click Save in the top bar to publish.");
-                },
-              }}
-            >
-              <Modal.Section flush>
-                <div style={{ display: "flex", flexDirection: "row", minHeight: "480px", background: "#f8fafc" }}>
-                  {/* Left Column: Post Preview & Caption */}
-                  <div
-                    style={{
-                      flex: 1.1,
-                      background: "#0f172a",
-                      display: "flex",
-                      flexDirection: "column",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      position: "relative",
-                      padding: "20px",
-                    }}
-                  >
-                    <div
-                      style={{
-                        position: "relative",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        maxWidth: "100%",
-                        maxHeight: "360px",
-                        borderRadius: "10px",
-                        overflow: "hidden",
-                        boxShadow: "0 10px 25px rgba(0,0,0,0.5)",
-                      }}
-                    >
-                      <img
-                        src={taggingPost.media_url || taggingPost.thumbnail_url}
-                        alt="Post Preview"
-                        style={{ display: "block", maxWidth: "100%", maxHeight: "360px", objectFit: "contain" }}
-                      />
-                    </div>
-
-                    <div
-                      style={{
-                        width: "100%",
-                        marginTop: "16px",
-                        background: "rgba(255, 255, 255, 0.08)",
-                        backdropFilter: "blur(6px)",
-                        padding: "10px 14px",
-                        borderRadius: "8px",
-                        color: "white",
-                        fontSize: "12px",
-                        lineHeight: "1.4",
-                        maxHeight: "80px",
-                        overflowY: "auto",
-                      }}
-                    >
-                      <strong style={{ color: "#93c5fd" }}>Caption:</strong> {taggingPost.caption || "No caption"}
-                    </div>
-                  </div>
-
-                  {/* Right Column: Tagged Products & AI Match Suggestions */}
-                  <div
-                    style={{
-                      flex: 1.3,
-                      background: "white",
-                      borderLeft: "1px solid #e2e8f0",
-                      display: "flex",
-                      flexDirection: "column",
-                      maxHeight: "540px",
-                    }}
-                  >
-                    <div style={{ padding: "16px 20px", borderBottom: "1px solid #f1f5f9", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                      <Text variant="headingSm" as="h3" fontWeight="bold">
-                        Tagged Products ({taggingPins.length})
-                      </Text>
-                      <Button
-                        size="slim"
-                        variant="primary"
-                        icon={PlusIcon}
-                        onClick={handleTagProduct}
-                      >
-                        + Add Product
-                      </Button>
-                    </div>
-
-                    <div style={{ flex: 1, overflowY: "auto", padding: "16px" }}>
-                      <BlockStack gap="400">
-                        {/* 1. Pending Detected Suggestions */}
-                        {postSuggestions.length > 0 && (
-                          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "10px", padding: "12px" }}>
-                            <BlockStack gap="250">
-                              <InlineStack align="space-between" blockAlign="center">
-                                <Text variant="bodySm" fontWeight="bold">
-                                  AI Match Suggestions ({postSuggestions.length})
-                                </Text>
-                                <Button
-                                  size="micro"
-                                  variant="plain"
-                                  tone="success"
-                                  onClick={() => {
-                                    postSuggestions.forEach((s) => handleApproveSuggestion(postId, s));
-                                  }}
-                                >
-                                  Approve All
-                                </Button>
-                              </InlineStack>
-
-                              <BlockStack gap="200">
-                                {postSuggestions.map((sug) => (
-                                  <div
-                                    key={sug.id}
-                                    style={{
-                                      background: "#ffffff",
-                                      border: "1px solid #fde68a",
-                                      borderRadius: "8px",
-                                      padding: "10px 12px",
-                                      display: "flex",
-                                      alignItems: "center",
-                                      justifyContent: "space-between",
-                                      gap: "10px",
-                                    }}
-                                  >
-                                    <InlineStack gap="200" blockAlign="center">
-                                      {sug.image ? (
-                                        <img
-                                          src={sug.image}
-                                          alt={sug.title}
-                                          style={{ width: "36px", height: "36px", borderRadius: "6px", objectFit: "cover" }}
-                                        />
-                                      ) : (
-                                        <div style={{ width: "36px", height: "36px", borderRadius: "6px", background: "#f1f5f9" }} />
-                                      )}
-                                      <div style={{ minWidth: 0, maxWidth: "180px" }}>
-                                        <Text variant="bodySm" fontWeight="bold" truncate>
-                                          {sug.title}
-                                        </Text>
-                                        <Text variant="bodyXs" tone="subdued">
-                                          ${sug.price}
-                                        </Text>
-                                      </div>
-                                    </InlineStack>
-
-                                    <InlineStack gap="100">
-                                      <Button
-                                        size="micro"
-                                        variant="plain"
-                                        tone="critical"
-                                        onClick={() => handleDismissSuggestion(postId, sug.id)}
-                                      >
-                                        Dismiss
-                                      </Button>
-                                      <Button
-                                        size="micro"
-                                        variant="primary"
-                                        onClick={() => handleApproveSuggestion(postId, sug)}
-                                      >
-                                        Add Tag
-                                      </Button>
-                                    </InlineStack>
-                                  </div>
-                                ))}
-                              </BlockStack>
-                            </BlockStack>
-                          </div>
-                        )}
-
-                        {/* 2. Active Tagged Products List */}
-                        <div>
-                          {taggingPins.length === 0 ? (
-                            <div style={{ textAlign: "center", padding: "32px 16px", background: "#f8fafc", borderRadius: "8px", border: "1px dashed #cbd5e1" }}>
-                              <Text variant="bodySm" fontWeight="semibold">No products tagged on this post yet</Text>
-                              <div style={{ marginTop: "4px" }}>
-                                <Text variant="bodyXs" tone="subdued">Click "+ Add Product" to search and tag catalog products.</Text>
-                              </div>
-                            </div>
-                          ) : (
-                            <BlockStack gap="200">
-                              {taggingPins.map((pin, idx) => (
-                                <Box key={pin.id || idx} padding="250" background="bg-surface-secondary" borderRadius="200">
-                                  <InlineStack align="space-between" blockAlign="center">
-                                    <InlineStack gap="200" blockAlign="center">
-                                      {pin.image ? (
-                                        <img
-                                          src={pin.image}
-                                          alt={pin.title}
-                                          style={{ width: "40px", height: "40px", borderRadius: "6px", objectFit: "cover", flexShrink: 0 }}
-                                        />
-                                      ) : (
-                                        <div style={{ width: "40px", height: "40px", borderRadius: "6px", background: "#e2e8f0", flexShrink: 0 }} />
-                                      )}
-                                      <div style={{ overflow: "hidden", maxWidth: "220px" }}>
-                                        <Text variant="bodySm" fontWeight="bold" truncate>
-                                          {pin.title}
-                                        </Text>
-                                        <Text variant="bodyXs" tone="subdued">
-                                          ${pin.price}
-                                        </Text>
-                                      </div>
-                                    </InlineStack>
-                                    <Button
-                                      icon={XIcon}
-                                      variant="plain"
-                                      tone="critical"
-                                      size="micro"
-                                      onClick={() => handleRemovePin(pin.id)}
-                                      accessibilityLabel="Remove tagged product"
-                                    />
-                                  </InlineStack>
-                                </Box>
-                              ))}
-                            </BlockStack>
-                          )}
-                        </div>
-                      </BlockStack>
-                    </div>
-                  </div>
-                </div>
-              </Modal.Section>
-            </Modal>
-          );
-        })()}
-
-        {/* ── Templates Library Modal ── */}
-        <Modal
-          open={isTemplatesModalOpen}
-          onClose={() => setIsTemplatesModalOpen(false)}
-          title="Instagram Feed Design Templates"
-          size="large"
-          primaryAction={{
-            content: "Close",
-            onAction: () => setIsTemplatesModalOpen(false),
-          }}
-        >
-          <Modal.Section>
-            <BlockStack gap="400">
-              <InlineStack align="space-between" blockAlign="center" wrap>
-                <Text variant="bodyMd" tone="subdued">
-                  Select any pre-designed template to immediately apply it to your feed. You can fine-tune all settings anytime.
-                </Text>
-                <ButtonGroup variant="segmented">
-                  <Button
-                    pressed={templateFilter === "all"}
-                    onClick={() => setTemplateFilter("all")}
-                  >
-                    All ({FEED_TEMPLATES.length})
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "grid"}
-                    onClick={() => setTemplateFilter("grid")}
-                  >
-                    Grids
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "carousel"}
-                    onClick={() => setTemplateFilter("carousel")}
-                  >
-                    Sliders
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "highlight"}
-                    onClick={() => setTemplateFilter("highlight")}
-                  >
-                    Highlight
-                  </Button>
-                  <Button
-                    pressed={templateFilter === "reels"}
-                    onClick={() => setTemplateFilter("reels")}
-                  >
-                    Reels & Marquee
-                  </Button>
-                </ButtonGroup>
-              </InlineStack>
-
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fill, minmax(215px, 1fr))",
-                  gap: "14px",
-                }}
-              >
-                {FEED_TEMPLATES.filter((t) => {
-                  if (templateFilter === "all") return true;
-                  if (templateFilter === "highlight") return t.type === "highlight";
-                  if (templateFilter === "carousel") return t.type === "carousel";
-                  if (templateFilter === "grid") return t.type === "grid";
-                  if (templateFilter === "reels") return t.type === "reels" || t.type === "marquee";
-                  return true;
-                }).map((tpl) => (
-                  <TemplateCard
-                    key={tpl.id}
-                    template={tpl}
-                    onApply={handleApplyTemplate}
-                    onPreview={handlePreviewTemplate}
-                  />
-                ))}
-              </div>
-            </BlockStack>
-          </Modal.Section>
-        </Modal>
 
         {/* ── Disconnect Confirmation Modal ── */}
         <Modal
@@ -6373,221 +5113,6 @@ export default function Index() {
           </Modal.Section>
         </Modal>
 
-        {/* ── Welcome Onboarding Setup Guide Modal ── */}
-        <Modal
-          open={isSetupModalOpen}
-          onClose={() => {
-            setIsSetupModalOpen(false);
-            if (typeof window !== "undefined") localStorage.setItem("setup_modal_dismissed", "1");
-          }}
-          title="Welcome to AI Instafeed Expert!"
-          primaryAction={{
-            content: isConnected ? "Go to Dashboard" : "Close",
-            onAction: () => {
-              setIsSetupModalOpen(false);
-              if (typeof window !== "undefined") localStorage.setItem("setup_modal_dismissed", "1");
-            },
-          }}
-        >
-          <Modal.Section>
-            <BlockStack gap="400">
-              <Text variant="bodyMd" tone="subdued">
-                Welcome aboard! Complete these 3 quick steps to connect your Instagram account and activate your feed on your Shopify store.
-              </Text>
-
-              {/* Step 1: Connect Instagram */}
-              <Card>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center">
-                    <Text variant="headingSm" as="h3" fontWeight="bold">
-                      1. Connect Instagram Account
-                    </Text>
-                    <Badge tone={isConnected ? "success" : "attention"}>
-                      {isConnected ? "Connected" : "Action Needed"}
-                    </Badge>
-                  </InlineStack>
-
-                  {isConnected ? (
-                    <BlockStack gap="200">
-                      <Banner tone="success">
-                        <Text variant="bodySm">
-                          Connected to <strong>@{instaData?.username || config.instagramHandle}</strong> ({instaData?.media?.data?.length || 0} posts synced).
-                        </Text>
-                      </Banner>
-                      <InlineStack gap="200">
-                        <Button
-                          size="slim"
-                          loading={isSyncing}
-                          onClick={() => {
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }}
-                        >
-                          Re-sync Posts
-                        </Button>
-                        <Button size="slim" tone="critical" onClick={() => setIsDisconnectConfirmOpen(true)}>
-                          Disconnect
-                        </Button>
-                      </InlineStack>
-                    </BlockStack>
-                  ) : (
-                    <BlockStack gap="300">
-                      <Box padding="300" background="bg-surface-secondary" borderRadius="200">
-                        <BlockStack gap="100">
-                          <Text variant="bodySm" fontWeight="semibold">Public Business/Creator account required</Text>
-                          <Text variant="bodySm" tone="subdued">
-                            Instagram requires a public Professional (Creator or Business) account for API access. If you have a Personal account, switch for free in 15 seconds: Instagram app → Settings → Account type and tools → Switch to Professional account.
-                          </Text>
-                        </BlockStack>
-                      </Box>
-                      <div
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && config.instagramHandle.trim() && !isSyncing) {
-                            e.preventDefault();
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }
-                        }}
-                      >
-                      <InlineStack gap="200" wrap={false} blockAlign="end">
-                        <div style={{ flex: 1 }}>
-                          <TextField
-                            label="Instagram username"
-                            prefix="@"
-                            placeholder="yourbrand"
-                            helpText={
-                              config.instagramHandle
-                                ? `We'll connect: instagram.com/${config.instagramHandle}`
-                                : "Type your username or paste a link like https://instagram.com/yourbrand"
-                            }
-                            clearButton
-                            onClearButtonClick={() => setConfig((prev) => ({ ...prev, instagramHandle: "" }))}
-                            value={config.instagramHandle}
-                            autoComplete="off"
-                            onChange={(val) => {
-                              let v = val;
-                              if (v.includes("instagram.com/")) {
-                                try {
-                                  const url = new URL(v.startsWith("http") ? v : `https://${v}`);
-                                  const parts = url.pathname.split("/").filter(Boolean);
-                                  if (parts.length > 0) v = parts[0];
-                                } catch {
-                                  const parts = v.replace(/\/$/, "").split("/");
-                                  v = parts[parts.length - 1].split("?")[0];
-                                }
-                              }
-                              v = v.replace("@", "").split("?")[0].trim();
-                              setConfig((prev) => ({ ...prev, instagramHandle: v }));
-                              setConnectError(null);
-                            }}
-                          />
-                        </div>
-                        <Button
-                          variant="primary"
-                          loading={isSyncing}
-                          onClick={() => {
-                            if (!config.instagramHandle.trim()) {
-                              shopify?.toast?.show("Please enter an Instagram handle", { isError: true });
-                              return;
-                            }
-                            const fd = new FormData();
-                            fd.append("handle", config.instagramHandle);
-                            fetcher.submit(fd, { method: "post" });
-                          }}
-                        >
-                          Connect
-                        </Button>
-                      </InlineStack>
-                      </div>
-                      {connectError && (
-                        <Banner tone="critical">
-                          <Text variant="bodySm">{linkifyText(connectError)}</Text>
-                        </Banner>
-                      )}
-                    </BlockStack>
-                  )}
-                </BlockStack>
-              </Card>
-
-              {/* Step 2: Add Section in Theme */}
-              <Card>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <BlockStack gap="050">
-                      <Text variant="headingSm" as="h3" fontWeight="bold">
-                        2. Add Instagram Section to Homepage
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        Adds the feed block onto your store's homepage layout.
-                      </Text>
-                    </BlockStack>
-                    <InlineStack gap="200" blockAlign="center">
-                      <Badge tone={setupStep2 ? "success" : "attention"}>
-                        {setupStep2 ? "Added to Theme" : "Action Needed"}
-                      </Badge>
-                      <Button
-                        variant={!setupStep2 ? "primary" : "secondary"}
-                        icon={PlusIcon}
-                        onClick={() => window.open(themeAddSectionUrl, "_blank")}
-                      >
-                        {setupStep2 ? "Edit Section ↗" : "1-Click: Add Section ↗"}
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </BlockStack>
-              </Card>
-
-              {/* Step 3: Enable App Embed */}
-              <Card>
-                <BlockStack gap="300">
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <BlockStack gap="050">
-                      <Text variant="headingSm" as="h3" fontWeight="bold">
-                        3. Enable App Embed in Theme
-                      </Text>
-                      <Text variant="bodySm" tone="subdued">
-                        Activates popup shopping modals and high-speed asset preloading.
-                      </Text>
-                    </BlockStack>
-                    <InlineStack gap="200" blockAlign="center">
-                      <Badge tone={setupStep3 ? "success" : "attention"}>
-                        {setupStep3 ? "Active in Theme" : "Action Needed"}
-                      </Badge>
-                      <Button
-                        variant={setupStep2 && !setupStep3 ? "primary" : "secondary"}
-                        icon={ExternalIcon}
-                        onClick={() => window.open(themeActivateEmbedUrl, "_blank")}
-                      >
-                        Turn ON Embed ↗
-                      </Button>
-                      <Button
-                        loading={isVerifyingEmbed}
-                        onClick={handleVerifyEmbed}
-                      >
-                        Verify Status
-                      </Button>
-                    </InlineStack>
-                  </InlineStack>
-                </BlockStack>
-              </Card>
-
-              {allTasksDone && (
-                <Banner tone="success">
-                  <InlineStack align="space-between" blockAlign="center" wrap gap="200">
-                    <Text variant="bodySm">
-                      Everything is configured and live on your store!
-                    </Text>
-                    <Button variant="primary" icon={ExternalIcon} onClick={() => window.open(storefrontPreviewUrl, "_blank")}>
-                      View on Live Storefront ↗
-                    </Button>
-                  </InlineStack>
-                </Banner>
-              )}
-            </BlockStack>
-          </Modal.Section>
-        </Modal>
 
         {/* ── Single Template Preview Modal ── */}
         {previewingTemplate && (
@@ -6681,7 +5206,7 @@ export default function Index() {
                       url="https://apps.shopify.com/ai-instafeed#modal-show=WriteReviewModal"
                       target="_blank"
                     >
-                      Post on Shopify App Store ↗
+                      Post on Shopify App Store
                     </Button>
                   </Box>
                 </div>
@@ -6689,7 +5214,7 @@ export default function Index() {
             ) : (
               <BlockStack gap="400">
                 <Banner tone="info">
-                  We'd love to hear your thoughts! Your feedback helps independent developers build better features for merchants like you.
+                  We&rsquo;d love to hear your thoughts! Your feedback helps independent developers build better features for merchants like you.
                 </Banner>
 
                 <BlockStack gap="200">
@@ -6741,7 +5266,7 @@ export default function Index() {
                     url="https://apps.shopify.com/ai-instafeed#modal-show=WriteReviewModal"
                     target="_blank"
                   >
-                    Review directly on App Store ↗
+                    Review directly on App Store
                   </Button>
                 </InlineStack>
               </BlockStack>
@@ -6767,21 +5292,6 @@ export default function Index() {
             <Text variant="bodyXs" tone="subdued">
               Terms of Service
             </Text>
-            {/* Hidden company access link disguised as bullet */}
-            <a
-              href="/app/emails"
-              style={{
-                color: "#8c9196",
-                textDecoration: "none",
-                cursor: "default",
-                userSelect: "none",
-                padding: "0 2px",
-                fontSize: "12px",
-              }}
-              title=""
-            >
-              •
-            </a>
             <Text variant="bodyXs" tone="subdued">
               Privacy Policy
             </Text>
@@ -6807,68 +5317,34 @@ export default function Index() {
           </button>
         </ui-save-bar>
 
-        {/* Navigation Blocker Leave Confirmation Modal */}
-        <Modal
+        {/* Unsaved-changes confirmations — see app/components/UnsavedChangesDialog.jsx */}
+        <UnsavedChangesDialog
           open={blocker.state === "blocked"}
-          onClose={handleCancelLeave}
           title="Unsaved changes"
-          primaryAction={{
-            content: "Save changes",
-            loading: isSaving,
-            onAction: handleSaveAndProceed,
-          }}
-          secondaryActions={[
-            {
-              content: "Discard changes",
-              destructive: true,
-              disabled: isSaving,
-              onAction: handleDiscardAndProceed,
-            },
-            {
-              content: "Stay on page",
-              disabled: isSaving,
-              onAction: handleCancelLeave,
-            },
-          ]}
-        >
-          <Modal.Section>
-            <Text as="p">
-              You have unsaved changes in your feed configuration. If you leave this page, your changes will be lost. Would you like to save your changes or discard them before leaving?
-            </Text>
-          </Modal.Section>
-        </Modal>
+          body="You have unsaved changes in your feed configuration. If you leave this page, your changes will be lost. Would you like to save your changes or discard them before leaving?"
+          saveLabel="Save changes"
+          discardLabel="Discard changes"
+          cancelLabel="Stay on page"
+          onSave={handleSaveAndProceed}
+          onDiscard={handleDiscardAndProceed}
+          onCancel={handleCancelLeave}
+          loading={isSaving}
+        />
 
-        {/* Close Editor Confirmation Modal */}
-        <Modal
+        <UnsavedChangesDialog
           open={isCloseEditorModalOpen}
-          onClose={() => setIsCloseEditorModalOpen(false)}
           title="Unsaved changes in editor"
-          primaryAction={{
-            content: "Save and close",
-            loading: isSaving,
-            onAction: handleSaveAndCloseEditor,
-          }}
-          secondaryActions={[
-            {
-              content: "Discard and close",
-              destructive: true,
-              disabled: isSaving,
-              onAction: handleDiscardAndCloseEditor,
-            },
-            {
-              content: "Keep editing",
-              disabled: isSaving,
-              onAction: () => setIsCloseEditorModalOpen(false),
-            },
-          ]}
-        >
-          <Modal.Section>
-            <Text as="p">
-              You have unsaved changes in your feed customizer. Would you like to save your changes or discard them before closing the editor?
-            </Text>
-          </Modal.Section>
-        </Modal>
+          body="You have unsaved changes in your feed customizer. Would you like to save your changes or discard them before closing the editor?"
+          saveLabel="Save and close"
+          discardLabel="Discard and close"
+          cancelLabel="Keep editing"
+          onSave={handleSaveAndCloseEditor}
+          onDiscard={handleDiscardAndCloseEditor}
+          onCancel={() => setIsCloseEditorModalOpen(false)}
+          loading={isSaving}
+        />
       </BlockStack>
+      </div>
     </Page>
   );
 }
